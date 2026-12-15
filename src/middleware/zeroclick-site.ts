@@ -44,6 +44,7 @@ const NON_PAGE_PATH_PREFIXES = [
   '/api/',
   '/mcp',
   '/stats',
+  '/admin',
   '/health',
   '/.well-known/',
   '/openapi.json',

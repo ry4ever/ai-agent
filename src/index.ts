@@ -40,6 +40,7 @@ import { robotsHandler } from './discovery/robots';
 import { llmsHandler } from './discovery/llms';
 import { openapiHandler } from './discovery/openapi';
 import { requireAdmin } from './middleware/admin-auth';
+import { createAdminRouter } from './admin/routes';
 import { methodNotAllowedHandler } from './middleware/method-not-allowed';
 import { mcpHttpHandler } from './mcp/http-server';
 import { ExtractRequestSchema } from './services/data-api/extract';
@@ -79,7 +80,7 @@ if (allowedOrigins.length === 0 && process.env.NODE_ENV === 'production') {
 app.use(
   cors({
     origin: allowedOrigins.length > 0 ? allowedOrigins : '*',
-    methods: ['GET', 'POST', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
   })
 );
 // 1mb comfortably exceeds the largest paid-endpoint zod schema (~500kb) while
@@ -104,6 +105,7 @@ app.get('/', landingHandler);
 app.get('/health', healthHandler);
 app.get('/stats', requireAdmin, statsHandler);
 app.get('/stats/transactions', requireAdmin, transactionsHandler);
+app.use('/admin', createAdminRouter());
 app.get('/.well-known/agent-services', registryHandler);
 app.get('/.well-known/agent.json', agentCardHandler);
 app.get('/.well-known/agent-card.json', agentCardHandler);

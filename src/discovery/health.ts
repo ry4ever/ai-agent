@@ -7,6 +7,10 @@ import { getNetworkLabel } from '../config/network';
 
 const startTime = Date.now();
 
+export function getUptimeSeconds(): number {
+  return Math.floor((Date.now() - startTime) / 1000);
+}
+
 export async function healthHandler(_req: Request, res: Response): Promise<void> {
   const checks = await runHealthChecks();
   // 'connecting' (Redis mid-handshake after a deploy) and 'disabled' (Redis
@@ -19,7 +23,7 @@ export async function healthHandler(_req: Request, res: Response): Promise<void>
   res.status(allHealthy ? 200 : 503).json({
     status: allHealthy ? 'ok' : 'degraded',
     version: process.env.npm_package_version ?? '1.0.0',
-    uptime: Math.floor((Date.now() - startTime) / 1000),
+    uptime: getUptimeSeconds(),
     environment: process.env.NODE_ENV ?? 'development',
     network: getNetworkLabel(),
     checks,
@@ -27,13 +31,13 @@ export async function healthHandler(_req: Request, res: Response): Promise<void>
   });
 }
 
-interface HealthCheck {
+export interface HealthCheck {
   status: string;
   latencyMs?: number;
   detail?: string;
 }
 
-async function runHealthChecks(): Promise<Record<string, HealthCheck>> {
+export async function runHealthChecks(): Promise<Record<string, HealthCheck>> {
   const results: Record<string, HealthCheck> = {};
 
   // PostgreSQL check — verifies connectivity AND that the transactions table exists

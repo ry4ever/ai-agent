@@ -11,6 +11,8 @@ export function robotsHandler(_req: Request, res: Response): void {
   res.type('text/plain; charset=utf-8').send(
     `User-agent: *
 Allow: /
+Disallow: /admin
+Disallow: /stats
 
 # x402 payment-required API server. Resource discovery:
 #   ${AGENT_BASE}/.well-known/x402
