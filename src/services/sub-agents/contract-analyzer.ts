@@ -6,8 +6,10 @@ import { serializeError } from '../../utils/serialize-error';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD, type GeminiUsage } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
+import { getCachedJson, hashCacheKey, setCachedJson } from '../../utils/cache';
 
 const AI_TIMEOUT_MS = 25_000;
+const CACHE_TTL = 86400; // 24 hours
 
 export const ContractRequestSchema = z.object({
   url: z.string().url().optional(),
@@ -62,6 +64,13 @@ export async function contractAnalyzerHandler(req: Request, res: Response): Prom
 
   const { url, text } = parseResult.data;
 
+  const cacheKey = hashCacheKey('contract', { url: url ?? null, text: text ?? null });
+  const cached = await getCachedJson<ContractAnalysis>(cacheKey);
+  if (cached) {
+    res.json(cached);
+    return;
+  }
+
   try {
     let contractText = text ?? '';
 
@@ -95,6 +104,7 @@ export async function contractAnalyzerHandler(req: Request, res: Response): Prom
         thoughts_tokens: usage?.thoughtsTokenCount,
       },
     });
+    await setCachedJson(cacheKey, CACHE_TTL, analysis);
     res.json(analysis);
   } catch (err) {
     logger.error('Contract analysis failed', { url, ...serializeError(err) });

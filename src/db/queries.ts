@@ -106,19 +106,54 @@ export async function upsertDailyRevenue(params: {
   );
 }
 
+export interface RailRevenueSummary {
+  total_usdc: number;
+  est_cost_usd: number;
+  net_profit_usd: number;
+  total_requests: number;
+}
+
+export interface ServiceRevenueSummary {
+  endpoint: string;
+  total_usdc: number;
+  est_cost_usd: number;
+  net_profit_usd: number;
+  margin_pct: number | null;
+  total_requests: number;
+}
+
 export interface RevenueStats {
   total_usdc: number;
+  total_est_cost_usd: number;
+  net_profit_usd: number;
+  gross_margin_pct: number | null;
   total_requests: number;
   unique_agents: number;
-  top_services: Array<{ endpoint: string; total_usdc: number; total_requests: number }>;
+  by_rail: {
+    x402: RailRevenueSummary;
+    zeroclick: RailRevenueSummary;
+  };
+  top_services: ServiceRevenueSummary[];
+}
+
+function roundUsd(val: number): number {
+  return Math.round(val * 1_000_000) / 1_000_000;
+}
+
+function computeMarginPct(revenue: number, cost: number): number | null {
+  if (revenue <= 0) return null;
+  return Math.round(((revenue - cost) / revenue) * 10_000) / 100;
 }
 
 export async function getRevenueStats(days = 7): Promise<RevenueStats> {
   const db = getPool();
   const since = new Date();
   since.setDate(since.getDate() - days);
+  const sinceDate = since.toISOString().split('T')[0];
 
-  const [totalsResult, topServicesResult] = await Promise.all([
+  const estCostExpr = `CASE WHEN jsonb_typeof(metadata->'estCostUSD') = 'number' THEN (metadata->>'estCostUSD')::double precision ELSE 0 END`;
+
+  const [totalsResult, topServicesResult, costByServiceResult, railResult] = await Promise.all([
     db.query(
       `SELECT
          COALESCE(SUM(total_usdc), 0) AS total_usdc,
@@ -126,7 +161,7 @@ export async function getRevenueStats(days = 7): Promise<RevenueStats> {
          COALESCE(SUM(unique_agents), 0) AS unique_agents
        FROM revenue_daily
        WHERE date >= $1`,
-      [since.toISOString().split('T')[0]]
+      [sinceDate]
     ),
     db.query(
       `SELECT service_endpoint AS endpoint,
@@ -137,20 +172,79 @@ export async function getRevenueStats(days = 7): Promise<RevenueStats> {
        GROUP BY service_endpoint
        ORDER BY total_usdc DESC
        LIMIT 10`,
-      [since.toISOString().split('T')[0]]
+      [sinceDate]
+    ),
+    db.query(
+      `SELECT service_endpoint AS endpoint,
+              COALESCE(SUM(${estCostExpr}), 0) AS est_cost_usd
+       FROM transactions
+       WHERE timestamp >= $1::date
+       GROUP BY service_endpoint`,
+      [sinceDate]
+    ),
+    db.query(
+      `SELECT CASE WHEN metadata->>'settled_via' = 'zeroclick' THEN 'zeroclick' ELSE 'x402' END AS rail,
+              COALESCE(SUM(amount_usdc), 0) AS total_usdc,
+              COALESCE(SUM(${estCostExpr}), 0) AS est_cost_usd,
+              COUNT(*)::int AS total_requests
+       FROM transactions
+       WHERE timestamp >= $1::date
+       GROUP BY rail`,
+      [sinceDate]
     ),
   ]);
 
+  const costByService = new Map<string, number>();
+  let totalEstCost = 0;
+  for (const row of costByServiceResult.rows) {
+    const cost = parseFloat(row.est_cost_usd) || 0;
+    costByService.set(row.endpoint, cost);
+    totalEstCost += cost;
+  }
+
   const totals = totalsResult.rows[0];
+  const totalUsdc = parseFloat(totals.total_usdc) || 0;
+  const netProfit = totalUsdc - totalEstCost;
+
+  const emptyRail = (): RailRevenueSummary => ({
+    total_usdc: 0,
+    est_cost_usd: 0,
+    net_profit_usd: 0,
+    total_requests: 0,
+  });
+  const byRail = { x402: emptyRail(), zeroclick: emptyRail() };
+  for (const row of railResult.rows) {
+    const key = row.rail === 'zeroclick' ? 'zeroclick' : 'x402';
+    const rev = parseFloat(row.total_usdc) || 0;
+    const cost = parseFloat(row.est_cost_usd) || 0;
+    byRail[key] = {
+      total_usdc: roundUsd(rev),
+      est_cost_usd: roundUsd(cost),
+      net_profit_usd: roundUsd(rev - cost),
+      total_requests: parseInt(row.total_requests, 10) || 0,
+    };
+  }
+
   return {
-    total_usdc: parseFloat(totals.total_usdc),
-    total_requests: parseInt(totals.total_requests),
-    unique_agents: parseInt(totals.unique_agents),
-    top_services: topServicesResult.rows.map((r) => ({
-      endpoint: r.endpoint,
-      total_usdc: parseFloat(r.total_usdc),
-      total_requests: parseInt(r.total_requests),
-    })),
+    total_usdc: roundUsd(totalUsdc),
+    total_est_cost_usd: roundUsd(totalEstCost),
+    net_profit_usd: roundUsd(netProfit),
+    gross_margin_pct: computeMarginPct(totalUsdc, totalEstCost),
+    total_requests: parseInt(totals.total_requests, 10) || 0,
+    unique_agents: parseInt(totals.unique_agents, 10) || 0,
+    by_rail: byRail,
+    top_services: topServicesResult.rows.map((r) => {
+      const rev = parseFloat(r.total_usdc) || 0;
+      const cost = costByService.get(r.endpoint) ?? 0;
+      return {
+        endpoint: r.endpoint,
+        total_usdc: roundUsd(rev),
+        est_cost_usd: roundUsd(cost),
+        net_profit_usd: roundUsd(rev - cost),
+        margin_pct: computeMarginPct(rev, cost),
+        total_requests: parseInt(r.total_requests, 10) || 0,
+      };
+    }),
   };
 }
 

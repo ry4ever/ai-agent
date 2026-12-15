@@ -3,7 +3,7 @@ import axios from 'axios';
 import { getRedisClient } from '../../utils/redis';
 import { logger } from '../../middleware/logger';
 
-const CACHE_TTL = 86400; // 24 hours
+const CACHE_TTL = 604800; // 7 days — minimizes paid contact API lookups
 
 interface EmailEnrichment {
   email: string;

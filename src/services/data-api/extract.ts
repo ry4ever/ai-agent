@@ -7,6 +7,9 @@ import { serializeError } from '../../utils/serialize-error';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
+import { getCachedJson, hashCacheKey, setCachedJson } from '../../utils/cache';
+
+const CACHE_TTL = 3600; // 1 hour
 
 export const ExtractRequestSchema = z.object({
   url: z.string().url().optional(),
@@ -39,6 +42,13 @@ export async function extractHandler(req: Request, res: Response): Promise<void>
   }
 
   const { url, html: rawHtml } = parseResult.data;
+
+  const cacheKey = hashCacheKey('extract', { url: url ?? null, html: rawHtml ?? null });
+  const cached = await getCachedJson<ExtractResult>(cacheKey);
+  if (cached) {
+    res.json(cached);
+    return;
+  }
 
   try {
     let html = rawHtml ?? '';
@@ -88,6 +98,7 @@ export async function extractHandler(req: Request, res: Response): Promise<void>
     }
 
     const result = await extractStructuredData(req, resolvedUrl, html);
+    await setCachedJson(cacheKey, CACHE_TTL, result);
     res.json(result);
   } catch (err) {
     logger.error('Extraction failed', { url, ...serializeError(err) });

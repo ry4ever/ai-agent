@@ -8,11 +8,14 @@ import type {
 import {
   ZEROCLICK_DEFAULT_SIGNING_SECRET_KID,
   ZEROCLICK_ROUTES,
+  priceUsdForSpec,
   type ZeroClickRouteKey,
   type ZeroClickRouteSpec,
 } from '../config/zeroclick';
 import { validateBody } from './validate-body';
-import { logger } from './logger';
+import { logger, paymentLogger } from './logger';
+import { readCostBreakdown, type CostBreakdown } from '../utils/cost-tracker';
+import { insertTransaction, upsertDailyRevenue } from '../db/queries';
 
 /**
  * Express request augmented with the raw body buffer (captured by express.json's
@@ -82,20 +85,27 @@ export async function getZeroClickSeller(): Promise<SellerClient | null> {
     const usageWriteKey = process.env.ZEROCLICK_USAGE_WRITE_KEY!.trim();
     const apiBaseUrl = process.env.ZEROCLICK_API_BASE_URL?.trim();
 
+    // Default to fail-closed ('deny') so allowance outages never trigger
+    // unbillable LLM spend on expensive AI endpoints.
+    const envPolicy = process.env.ZEROCLICK_ALLOWANCE_UNAVAILABLE?.trim();
+    const allowanceUnavailable = envPolicy === 'allow' ? 'allow' : 'deny';
+
     const seller = createSeller({
       signingSecrets: { [kid]: signingSecret },
       usageReadKey,
       usageWriteKey,
+      allowanceUnavailable,
       ...(apiBaseUrl ? { apiBaseUrl } : {}),
       onAllowanceUnavailable: (err) => {
         logger.warn('ZeroClick allowance API unavailable', {
           code: err.code,
           context: err.context,
+          policy: allowanceUnavailable,
         });
       },
     });
 
-    logger.info('ZeroClick billing client initialized', { kid });
+    logger.info('ZeroClick billing client initialized', { kid, allowanceUnavailable });
     return seller;
   })();
 
@@ -180,17 +190,104 @@ async function sendWebResponse(res: Response, webRes: globalThis.Response): Prom
   res.send(body);
 }
 
+export interface ZeroClickSettlementRecord {
+  txHash: string;
+  agentAddress: string;
+  endpoint: string;
+  amountUSDC: number;
+  serviceSlug: string;
+  costBreakdown: CostBreakdown | null;
+}
+
+function recordZeroClickSettlement(
+  req: ZeroClickRequest,
+  spec: ZeroClickRouteSpec,
+  context: ZeroClickContext,
+  onSettled?: (record: ZeroClickSettlementRecord) => void
+): void {
+  const amountUSDC = priceUsdForSpec(spec);
+  const costBreakdown = readCostBreakdown(req);
+  const txHash = `zc:${context.zcRequestId}`.slice(0, 128);
+  const agentAddress = (context.zcBuyerId ?? context.zcAgentId ?? 'zeroclick:anonymous')
+    .toLowerCase()
+    .slice(0, 128);
+
+  const record: ZeroClickSettlementRecord = {
+    txHash,
+    agentAddress,
+    endpoint: spec.endpointLabel,
+    amountUSDC,
+    serviceSlug: spec.serviceSlug,
+    costBreakdown,
+  };
+
+  if (onSettled) {
+    onSettled(record);
+    return;
+  }
+
+  // Skip DB writes when DATABASE_URL is not configured (e.g. unit tests)
+  if (!process.env.DATABASE_URL) return;
+
+  void Promise.allSettled([
+    insertTransaction({
+      tx_hash: txHash,
+      agent_address: agentAddress,
+      service_endpoint: spec.endpointLabel,
+      amount_usdc: amountUSDC,
+      metadata: {
+        settled_via: 'zeroclick',
+        serviceSlug: spec.serviceSlug,
+        zcRequestId: context.zcRequestId,
+        zcAgentId: context.zcAgentId,
+        zcBuyerId: context.zcBuyerId,
+        method: req.method,
+        path: req.path,
+        estCostUSD: costBreakdown?.totalUSD ?? null,
+        costBreakdown: costBreakdown?.entries ?? null,
+      },
+    }).then(() => {
+      paymentLogger({
+        txHash,
+        agentAddress,
+        endpoint: spec.endpointLabel,
+        amountUSDC,
+      });
+    }),
+    upsertDailyRevenue({
+      service_endpoint: spec.endpointLabel,
+      amount_usdc: amountUSDC,
+      agent_address: agentAddress,
+    }),
+  ]).then((results) => {
+    for (const r of results) {
+      if (r.status === 'rejected') {
+        logger.error('ZeroClick revenue DB write failed', {
+          txHash,
+          endpoint: spec.endpointLabel,
+          error: r.reason instanceof Error ? r.reason.message : String(r.reason),
+        });
+      }
+    }
+  });
+}
+
 /**
  * Hooks `res.writeHead` so that once the downstream route handler produces a
  * successful 2xx response, the validated `zc-usage` header (built via
- * `seller.withUsage`) is stamped onto the response before headers flush.
+ * `seller.withUsage`) is stamped onto the response before headers flush, and
+ * revenue + LLM cost are logged for profitability tracking.
  * Non-2xx responses (400 validation errors, 403 SSRF, 500/502/503 failures)
  * are NOT stamped so buyers are never billed for unserved work.
  */
 function attachSyncUsageHeader(
+  req: ZeroClickRequest,
   res: Response,
   seller: SellerClient,
-  usage: ReadonlyArray<SyncUsageItem>
+  spec: ZeroClickRouteSpec,
+  context: ZeroClickContext,
+  usage: ReadonlyArray<SyncUsageItem>,
+  onSettled?: (record: ZeroClickSettlementRecord) => void
 ): void {
   const originalWriteHead = res.writeHead.bind(res);
   let stamped = false;
@@ -210,6 +307,7 @@ function attachSyncUsageHeader(
       if (headerValue) {
         res.setHeader('zc-usage', headerValue);
       }
+      recordZeroClickSettlement(req, spec, context, onSettled);
     }
     return (originalWriteHead as (...a: unknown[]) => Response)(statusCode, ...args);
   } as typeof res.writeHead;
@@ -218,6 +316,8 @@ function attachSyncUsageHeader(
 export interface ZeroClickGuardOptions {
   /** Optional injected seller client (for unit tests). */
   seller?: SellerClient | null;
+  /** Optional hook invoked when a 2xx ZeroClick response settles (for unit tests). */
+  onSettled?: (record: ZeroClickSettlementRecord) => void;
 }
 
 /**
@@ -264,13 +364,21 @@ export function createZeroClickGuard(
 
       (req as ZeroClickRequest).zeroClick = decision.context;
 
-      attachSyncUsageHeader(res, seller, [
-        {
-          serviceSlug: spec.serviceSlug,
-          meterSlug: spec.meterSlug,
-          quantity: spec.quantity,
-        },
-      ]);
+      attachSyncUsageHeader(
+        req as ZeroClickRequest,
+        res,
+        seller,
+        spec,
+        decision.context,
+        [
+          {
+            serviceSlug: spec.serviceSlug,
+            meterSlug: spec.meterSlug,
+            quantity: spec.quantity,
+          },
+        ],
+        options?.onSettled
+      );
 
       next();
     })().catch((err: unknown) => {

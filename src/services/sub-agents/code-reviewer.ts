@@ -5,6 +5,9 @@ import { serializeError } from '../../utils/serialize-error';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD, type GeminiUsage } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
+import { getCachedJson, hashCacheKey, setCachedJson } from '../../utils/cache';
+
+const CACHE_TTL = 86400; // 24 hours
 
 export const CodeReviewRequestSchema = z.object({
   code: z.string().max(100_000),
@@ -60,6 +63,18 @@ export async function codeReviewerHandler(req: Request, res: Response): Promise<
 
   const { code, language, filename, context } = parseResult.data;
 
+  const cacheKey = hashCacheKey('code_review', {
+    code,
+    language: language ?? null,
+    filename: filename ?? null,
+    context: context ?? null,
+  });
+  const cached = await getCachedJson<CodeReviewResult>(cacheKey);
+  if (cached) {
+    res.json(cached);
+    return;
+  }
+
   try {
     const { result, usage, model } = await reviewCode({ code, language, filename, context, apiKey: geminiKey });
     recordEstimatedCost(req, {
@@ -73,6 +88,7 @@ export async function codeReviewerHandler(req: Request, res: Response): Promise<
         thoughts_tokens: usage?.thoughtsTokenCount,
       },
     });
+    await setCachedJson(cacheKey, CACHE_TTL, result);
     res.json(result);
   } catch (err) {
     logger.error('Code review failed', { filename, ...serializeError(err) });

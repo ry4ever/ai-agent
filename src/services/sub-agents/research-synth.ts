@@ -6,6 +6,10 @@ import { serializeError } from '../../utils/serialize-error';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD, type GeminiUsage } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
+import { getCachedJson, hashCacheKey, setCachedJson } from '../../utils/cache';
+import { fetchGoogleNewsRss } from '../../utils/news-rss';
+
+const CACHE_TTL = 3600; // 1 hour
 
 export const ResearchRequestSchema = z.object({
   question: z.string().min(10).max(500),
@@ -57,6 +61,16 @@ export async function researchSynthHandler(req: Request, res: Response): Promise
 
   const { question, depth } = parseResult.data;
 
+  const cacheKey = hashCacheKey('research', {
+    question: question.toLowerCase().trim(),
+    depth,
+  });
+  const cached = await getCachedJson<ResearchResult>(cacheKey);
+  if (cached) {
+    res.json(cached);
+    return;
+  }
+
   try {
     const { result, usage, model } = await synthesizeResearch({ question, depth, apiKey: geminiKey });
     recordEstimatedCost(req, {
@@ -71,6 +85,7 @@ export async function researchSynthHandler(req: Request, res: Response): Promise
         thoughts_tokens: usage?.thoughtsTokenCount,
       },
     });
+    await setCachedJson(cacheKey, CACHE_TTL, result);
     res.json(result);
   } catch (err) {
     logger.error('Research synthesis failed', { question, ...serializeError(err) });
@@ -149,39 +164,48 @@ interface RawSource {
 }
 
 async function gatherSources(question: string, depth: string): Promise<RawSource[]> {
+  const pageSize = depth === 'deep' ? 10 : 5;
   const newsApiKey = process.env.NEWS_API_KEY;
-  if (!newsApiKey || newsApiKey === 'your_news_api_key') return [];
 
-  try {
-    const pageSize = depth === 'deep' ? 10 : 5;
-    const resp = await axios.get('https://newsapi.org/v2/everything', {
-      params: {
-        q: question.slice(0, 100),
-        apiKey: newsApiKey,
-        pageSize,
-        sortBy: 'relevancy',
-        language: 'en',
-      },
-      timeout: 8000,
-    });
+  if (newsApiKey && newsApiKey !== 'your_news_api_key') {
+    try {
+      const resp = await axios.get('https://newsapi.org/v2/everything', {
+        params: {
+          q: question.slice(0, 100),
+          apiKey: newsApiKey,
+          pageSize,
+          sortBy: 'relevancy',
+          language: 'en',
+        },
+        timeout: 8000,
+      });
 
-    interface NewsArticle {
-      title?: string;
-      url?: string;
-      description?: string;
+      interface NewsArticle {
+        title?: string;
+        url?: string;
+        description?: string;
+      }
+      interface NewsResponse {
+        articles?: NewsArticle[];
+      }
+
+      const data = resp.data as NewsResponse;
+      const mapped = (data.articles ?? []).map((a) => ({
+        title: a.title ?? '',
+        url: a.url ?? '',
+        snippet: a.description ?? '',
+      }));
+      if (mapped.length > 0) return mapped;
+    } catch (err) {
+      logger.warn('Source gathering via NewsAPI failed', { question, err });
     }
-    interface NewsResponse {
-      articles?: NewsArticle[];
-    }
-
-    const data = resp.data as NewsResponse;
-    return (data.articles ?? []).map((a) => ({
-      title: a.title ?? '',
-      url: a.url ?? '',
-      snippet: a.description ?? '',
-    }));
-  } catch (err) {
-    logger.warn('Source gathering failed', { question, err });
-    return [];
   }
+
+  // Free commercial-safe fallback: Google News RSS
+  const rssArticles = await fetchGoogleNewsRss(question.slice(0, 100), pageSize);
+  return rssArticles.map((a) => ({
+    title: a.title,
+    url: a.url,
+    snippet: a.description,
+  }));
 }

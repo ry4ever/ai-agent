@@ -5,6 +5,7 @@ import { logger } from '../../middleware/logger';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
+import { fetchGoogleNewsRss } from '../../utils/news-rss';
 
 const CACHE_TTL = 3600; // 1 hour
 
@@ -95,6 +96,18 @@ async function fetchAndSummarizeNews(req: Request, query: string): Promise<NewsR
     } catch (err) {
       logger.warn('NewsAPI failed', { query, err });
     }
+  }
+
+  // Free commercial-safe fallback: Google News RSS when NewsAPI is unset or empty
+  if (articles.length === 0) {
+    const rssArticles = await fetchGoogleNewsRss(query, 10);
+    articles = rssArticles.map((a) => ({
+      title: a.title,
+      description: a.description,
+      source: { name: a.source },
+      url: a.url,
+      publishedAt: a.publishedAt,
+    }));
   }
 
   // Build summaries, using Gemini if available for better quality
