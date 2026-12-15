@@ -123,6 +123,32 @@ export function agentCardHandler(_req: Request, res: Response): void {
         outputModes: ['application/json'],
       },
       {
+        id: 'ticker_brief',
+        name: 'Composite Ticker Market Brief',
+        description:
+          'One-call market intelligence for any stock or crypto ticker: combines real-time sentiment, top summarized news, key bullish/bearish catalysts, risks, and an executive briefing.',
+        tags: ['stocks', 'crypto', 'finance', 'briefing', 'sentiment', 'news', 'trading'],
+        examples: [
+          'Get a full market brief for NVDA',
+          'Summarize sentiment, news, catalysts, and risks for AAPL',
+        ],
+        inputModes: ['application/json', 'text/plain'],
+        outputModes: ['application/json'],
+      },
+      {
+        id: 'prospect_dossier',
+        name: 'B2B Sales Prospect Dossier',
+        description:
+          'Complete B2B lead intelligence from an email and/or domain: combines contact enrichment, company profile, tech stack, recent company news, pain points, personalization hooks, and a ready-to-send outreach opener.',
+        tags: ['sales', 'leads', 'prospecting', 'b2b', 'enrichment', 'outreach', 'crm'],
+        examples: [
+          'Build a prospect dossier for jane@stripe.com',
+          'Research stripe.com for an enterprise outreach pitch',
+        ],
+        inputModes: ['application/json', 'text/plain'],
+        outputModes: ['application/json'],
+      },
+      {
         id: 'research_synthesizer',
         name: 'Research Question Synthesizer',
         description:
@@ -164,6 +190,8 @@ export function agentCardHandler(_req: Request, res: Response): void {
         email_enrichment:      { price: `$${microToUSD(PRICING.ENRICH)}`,             amountRaw: PRICING.ENRICH,             endpoint: 'GET /api/v1/enrich/email/:email' },
         news_summarizer:       { price: `$${microToUSD(PRICING.NEWS)}`,               amountRaw: PRICING.NEWS,               endpoint: 'GET /api/v1/news/summary?q=:topic' },
         web_data_extractor:    { price: `$${microToUSD(PRICING.EXTRACT)}`,            amountRaw: PRICING.EXTRACT,            endpoint: 'POST /api/v1/extract' },
+        ticker_brief:          { price: `$${microToUSD(PRICING.TICKER_BRIEF)}`,       amountRaw: PRICING.TICKER_BRIEF,       endpoint: 'GET /api/v1/ticker-brief/:ticker' },
+        prospect_dossier:      { price: `$${microToUSD(PRICING.PROSPECT)}`,           amountRaw: PRICING.PROSPECT,           endpoint: 'POST /api/v1/prospect' },
         contract_analyzer:     { price: `$${microToUSD(PRICING.CONTRACT_ANALYZER)}`,  amountRaw: PRICING.CONTRACT_ANALYZER,  endpoint: 'POST /api/v1/analyze/contract' },
         code_reviewer:         { price: `$${microToUSD(PRICING.CODE_REVIEWER)}`,      amountRaw: PRICING.CODE_REVIEWER,      endpoint: 'POST /api/v1/review/code' },
         research_synthesizer:  { price: `$${microToUSD(PRICING.RESEARCH_SYNTH)}`,     amountRaw: PRICING.RESEARCH_SYNTH,     endpoint: 'POST /api/v1/research' },

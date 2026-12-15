@@ -155,6 +155,20 @@ async function callTool(
         });
         break;
       }
+      case 'get_ticker_brief': {
+        response = await apiGet(`/api/v1/ticker-brief/${encodeURIComponent(String(args.ticker))}`);
+        break;
+      }
+      case 'build_prospect_dossier': {
+        response = await apiPost('/api/v1/prospect', {
+          email: args.email,
+          domain: args.domain,
+          name: args.name,
+          role: args.role,
+          goal: args.goal,
+        });
+        break;
+      }
       case 'list_services': {
         response = await apiGet('/.well-known/agent-services');
         break;

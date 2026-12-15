@@ -3,11 +3,13 @@
 
 export const PRICING = {
   // Data API
-  SENTIMENT: '2000',         // $0.002
-  COMPANY:   '5000',         // $0.005
-  ENRICH:    '8000',         // $0.008
-  NEWS:      '3000',         // $0.003
-  EXTRACT:   '4000',         // $0.004
+  SENTIMENT:    '2000',         // $0.002
+  COMPANY:      '5000',         // $0.005
+  ENRICH:       '8000',         // $0.008
+  NEWS:         '3000',         // $0.003
+  EXTRACT:      '4000',         // $0.004
+  TICKER_BRIEF: '20000',        // $0.02
+  PROSPECT:     '50000',        // $0.05
 
   // Sub-agents
   CONTRACT_ANALYZER: '100000', // $0.10

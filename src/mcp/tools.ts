@@ -201,6 +201,55 @@ export const MCP_TOOLS: Tool[] = [
     },
   },
   {
+    name: 'get_ticker_brief',
+    description:
+      'All-in-one market intelligence brief for a stock, ETF, or crypto ticker: combines real-time sentiment scoring, top summarized news headlines, key bullish catalysts, risks, and a concise executive summary. ' +
+      'Call when the user asks for a full stock/ticker update, pre-trade briefing, or "give me the latest on NVDA/AAPL/TSLA" instead of chaining separate sentiment and news calls. ' +
+      'Costs ~$0.02 USDC per call.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        ticker: {
+          type: 'string',
+          description: 'Stock, crypto, or ETF ticker (case-insensitive). Examples: "NVDA", "AAPL", "TSLA", "BTC".',
+        },
+      },
+      required: ['ticker'],
+    },
+  },
+  {
+    name: 'build_prospect_dossier',
+    description:
+      'Complete B2B sales prospect dossier from an email and/or company domain: combines contact enrichment, company profile, tech stack, recent company news, likely pain points, personalization hooks, a suggested subject line, and an outreach opener. ' +
+      'Call when qualifying a B2B lead, preparing for a sales call, or personalizing cold outreach. ' +
+      'Costs ~$0.05 USDC per dossier.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        email: {
+          type: 'string',
+          description: 'Prospect email address (provide email and/or domain). Example: "jane@stripe.com".',
+        },
+        domain: {
+          type: 'string',
+          description: 'Company website domain without scheme. Example: "stripe.com". Optional if business email is given.',
+        },
+        name: {
+          type: 'string',
+          description: 'Optional prospect name hint.',
+        },
+        role: {
+          type: 'string',
+          description: 'Optional prospect role/title hint.',
+        },
+        goal: {
+          type: 'string',
+          description: 'Optional outreach goal or product pitch context (up to 400 chars).',
+        },
+      },
+    },
+  },
+  {
     name: 'list_services',
     description:
       'Discover every tool exposed by this server: endpoint path, HTTP method, price in USDC, description, response schema, and typical latency. ' +

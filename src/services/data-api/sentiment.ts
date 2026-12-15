@@ -9,13 +9,38 @@ import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../util
 
 const CACHE_TTL = 300; // 5 minutes
 
-interface SentimentResult {
+export interface SentimentResult {
   ticker: string;
   score: number;
   label: 'bearish' | 'neutral' | 'bullish';
   volume: number;
   sources: number;
   cachedAt: string;
+}
+
+export async function getSentimentData(req: Request, rawTicker: string): Promise<SentimentResult> {
+  const ticker = rawTicker.toUpperCase().trim();
+  const cacheKey = `sentiment:${ticker}`;
+  const redis = getRedisClient();
+
+  if (redis) {
+    try {
+      const cached = await redis.get(cacheKey);
+      if (cached) {
+        return JSON.parse(cached) as SentimentResult;
+      }
+    } catch (err) {
+      logger.warn('Redis cache miss (error)', { key: cacheKey, err });
+    }
+  }
+
+  const result = await fetchSentiment(req, ticker);
+
+  if (redis) {
+    await redis.setex(cacheKey, CACHE_TTL, JSON.stringify(result)).catch(() => {});
+  }
+
+  return result;
 }
 
 export async function sentimentHandler(req: Request, res: Response): Promise<void> {
@@ -26,30 +51,8 @@ export async function sentimentHandler(req: Request, res: Response): Promise<voi
     return;
   }
 
-  const cacheKey = `sentiment:${ticker}`;
-  const redis = getRedisClient();
-
-  // Check cache
-  if (redis) {
-    try {
-      const cached = await redis.get(cacheKey);
-      if (cached) {
-        res.json(JSON.parse(cached));
-        return;
-      }
-    } catch (err) {
-      logger.warn('Redis cache miss (error)', { key: cacheKey, err });
-    }
-  }
-
   try {
-    const result = await fetchSentiment(req, ticker);
-
-    // Cache the result
-    if (redis) {
-      await redis.setex(cacheKey, CACHE_TTL, JSON.stringify(result)).catch(() => {});
-    }
-
+    const result = await getSentimentData(req, ticker);
     res.json(result);
   } catch (err) {
     logger.error('Sentiment fetch failed', { ticker, err });

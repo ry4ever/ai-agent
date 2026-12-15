@@ -9,7 +9,7 @@ import { fetchGoogleNewsRss } from '../../utils/news-rss';
 
 const CACHE_TTL = 3600; // 1 hour
 
-interface NewsSummary {
+export interface NewsSummary {
   title: string;
   summary: string;
   source: string;
@@ -18,11 +18,36 @@ interface NewsSummary {
   relevance: number;
 }
 
-interface NewsResult {
+export interface NewsResult {
   query: string;
   summaries: NewsSummary[];
   totalResults: number;
   generatedAt: string;
+}
+
+export async function getNewsSummaryData(req: Request, rawQuery: string): Promise<NewsResult> {
+  const query = rawQuery.trim();
+  const cacheKey = `news:${query.toLowerCase().replace(/\s+/g, '_').slice(0, 80)}`;
+  const redis = getRedisClient();
+
+  if (redis) {
+    try {
+      const cached = await redis.get(cacheKey);
+      if (cached) {
+        return JSON.parse(cached) as NewsResult;
+      }
+    } catch (err) {
+      logger.warn('Redis cache miss (error)', { key: cacheKey, err });
+    }
+  }
+
+  const result = await fetchAndSummarizeNews(req, query);
+
+  if (redis) {
+    await redis.setex(cacheKey, CACHE_TTL, JSON.stringify(result)).catch(() => {});
+  }
+
+  return result;
 }
 
 export async function newsHandler(req: Request, res: Response): Promise<void> {
@@ -33,28 +58,8 @@ export async function newsHandler(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const cacheKey = `news:${query.toLowerCase().replace(/\s+/g, '_').slice(0, 80)}`;
-  const redis = getRedisClient();
-
-  if (redis) {
-    try {
-      const cached = await redis.get(cacheKey);
-      if (cached) {
-        res.json(JSON.parse(cached));
-        return;
-      }
-    } catch (err) {
-      logger.warn('Redis cache miss (error)', { key: cacheKey, err });
-    }
-  }
-
   try {
-    const result = await fetchAndSummarizeNews(req, query);
-
-    if (redis) {
-      await redis.setex(cacheKey, CACHE_TTL, JSON.stringify(result)).catch(() => {});
-    }
-
+    const result = await getNewsSummaryData(req, query);
     res.json(result);
   } catch (err) {
     logger.error('News fetch failed', { query, err });

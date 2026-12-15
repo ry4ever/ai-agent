@@ -42,6 +42,8 @@ const PRICING: Record<string, string> = {
   enrich_email: '$0.008',
   get_news_summary: '$0.003',
   extract_structured_data: '$0.004',
+  get_ticker_brief: '$0.02',
+  build_prospect_dossier: '$0.05',
   analyze_contract: '$0.10',
   review_code: '$0.05',
   synthesize_research: '$0.15',

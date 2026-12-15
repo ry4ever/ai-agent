@@ -60,6 +60,20 @@ export const ZEROCLICK_ROUTES = {
     pricingKey: 'EXTRACT',
     endpointLabel: '/api/v1/extract',
   },
+  'GET /api/v1/ticker-brief/:ticker': {
+    serviceSlug: 'ticker-brief',
+    meterSlug: ZEROCLICK_DEFAULT_METER_SLUG,
+    quantity: 1,
+    pricingKey: 'TICKER_BRIEF',
+    endpointLabel: '/api/v1/ticker-brief',
+  },
+  'POST /api/v1/prospect': {
+    serviceSlug: 'prospect-dossier',
+    meterSlug: ZEROCLICK_DEFAULT_METER_SLUG,
+    quantity: 1,
+    pricingKey: 'PROSPECT',
+    endpointLabel: '/api/v1/prospect',
+  },
   'POST /api/v1/analyze/contract': {
     serviceSlug: 'contract-analysis',
     meterSlug: ZEROCLICK_DEFAULT_METER_SLUG,

@@ -199,6 +199,65 @@ export const routeConfigs: Record<string, RouteConfig> = {
     },
   }),
 
+  'GET /api/v1/ticker-brief/:ticker': buildRouteConfig({
+    pricingKey: 'TICKER_BRIEF',
+    description:
+      'AiScale Ticker Brief: Composite real-time market intelligence for a stock or crypto ticker — combines sentiment scoring, summarized recent news, key catalysts, risks, and an executive summary.',
+    input: {
+      method: 'GET',
+      resource: '/api/v1/ticker-brief/:ticker',
+      params: {
+        ticker: 'Stock or crypto ticker symbol, e.g. AAPL, NVDA, TSLA',
+      },
+    },
+    output: {
+      example: {
+        ticker: 'NVDA',
+        signal: 'bullish',
+        sentiment: { score: 0.68, label: 'bullish', volume: 12, sources: 12 },
+        executiveSummary: 'NVDA sentiment is bullish following strong AI infrastructure demand...',
+        catalysts: ['Data center GPU shipments beat expectations'],
+        risks: ['Export control uncertainty'],
+        headlines: [{ title: '...', summary: '...', source: 'Reuters', url: 'https://...', publishedAt: '2026-12-15T00:00:00Z', relevance: 1 }],
+        generatedAt: '2026-12-15T00:00:00Z',
+      },
+    },
+  }),
+
+  'POST /api/v1/prospect': buildRouteConfig({
+    pricingKey: 'PROSPECT',
+    description:
+      'AiScale Prospect Dossier: Complete B2B lead intelligence from an email and/or domain — combines contact enrichment, company profile, tech stack, recent company news, pain points, personalization hooks, and a ready-to-send outreach opener.',
+    input: {
+      method: 'POST',
+      resource: '/api/v1/prospect',
+      body: {
+        email: 'Prospect email address (provide email and/or domain)',
+        domain: 'Company domain, e.g. stripe.com (optional if business email is provided)',
+        name: 'Optional prospect name hint',
+        role: 'Optional prospect job title hint',
+        goal: 'Optional outreach goal or product pitch context',
+      },
+    },
+    output: {
+      example: {
+        contact: { email: 'jane@stripe.com', fullName: 'Jane Doe', company: 'Stripe', role: 'VP Engineering', linkedinUrl: 'https://linkedin.com/in/janedoe', confidence: 90 },
+        company: { domain: 'stripe.com', name: 'Stripe', industry: 'Financial Technology', techStack: ['React', 'Ruby', 'Go'] },
+        recentNews: [{ title: 'Stripe expands global billing', source: 'Reuters', summary: '...' }],
+        dossier: {
+          executiveSummary: 'Jane Doe leads engineering at Stripe...',
+          painPoints: ['Global compliance scaling'],
+          talkingPoints: ['Reference recent billing expansion'],
+          personalizationHooks: ['Tech stack includes React, Ruby, Go'],
+          suggestedSubjectLine: 'Quick idea for Stripe billing infra',
+          suggestedOpener: 'Hi Jane, saw Stripe expanded global billing...',
+          qualificationScore: 9,
+        },
+        generatedAt: '2026-12-15T00:00:00Z',
+      },
+    },
+  }),
+
   // ── SUB-AGENT ENDPOINTS ──
   'POST /api/v1/analyze/contract': buildRouteConfig({
     pricingKey: 'CONTRACT_ANALYZER',

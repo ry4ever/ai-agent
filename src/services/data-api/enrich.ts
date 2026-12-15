@@ -5,7 +5,7 @@ import { logger } from '../../middleware/logger';
 
 const CACHE_TTL = 604800; // 7 days — minimizes paid contact API lookups
 
-interface EmailEnrichment {
+export interface EmailEnrichment {
   email: string;
   firstName: string;
   lastName: string;
@@ -17,6 +17,31 @@ interface EmailEnrichment {
   cachedAt: string;
 }
 
+export async function getEmailEnrichmentData(rawEmail: string): Promise<EmailEnrichment> {
+  const email = rawEmail.toLowerCase().trim();
+  const cacheKey = `enrich:${email}`;
+  const redis = getRedisClient();
+
+  if (redis) {
+    try {
+      const cached = await redis.get(cacheKey);
+      if (cached) {
+        return JSON.parse(cached) as EmailEnrichment;
+      }
+    } catch (err) {
+      logger.warn('Redis cache miss (error)', { key: cacheKey, err });
+    }
+  }
+
+  const result = await enrichEmail(email);
+
+  if (redis) {
+    await redis.setex(cacheKey, CACHE_TTL, JSON.stringify(result)).catch(() => {});
+  }
+
+  return result;
+}
+
 export async function enrichHandler(req: Request, res: Response): Promise<void> {
   const email = ((req.params['email'] as string) ?? '').toLowerCase().trim();
 
@@ -25,28 +50,8 @@ export async function enrichHandler(req: Request, res: Response): Promise<void> 
     return;
   }
 
-  const cacheKey = `enrich:${email}`;
-  const redis = getRedisClient();
-
-  if (redis) {
-    try {
-      const cached = await redis.get(cacheKey);
-      if (cached) {
-        res.json(JSON.parse(cached));
-        return;
-      }
-    } catch (err) {
-      logger.warn('Redis cache miss (error)', { key: cacheKey, err });
-    }
-  }
-
   try {
-    const result = await enrichEmail(email);
-
-    if (redis) {
-      await redis.setex(cacheKey, CACHE_TTL, JSON.stringify(result)).catch(() => {});
-    }
-
+    const result = await getEmailEnrichmentData(email);
     res.json(result);
   } catch (err) {
     logger.error('Email enrichment failed', { email, err });
