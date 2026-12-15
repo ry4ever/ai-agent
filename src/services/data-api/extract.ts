@@ -1,14 +1,12 @@
 import { Request, Response } from 'express';
 import * as cheerio from 'cheerio';
-import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { logger } from '../../middleware/logger';
 import { safeFetch, SsrfError } from '../../utils/ssrf-guard';
 import { serializeError } from '../../utils/serialize-error';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
-import { estimateAnthropicCostUSD } from '../../utils/anthropic-cost';
-
-const MODEL = 'claude-haiku-4-5-20251001';
+import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
+import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 
 export const ExtractRequestSchema = z.object({
   url: z.string().url().optional(),
@@ -139,13 +137,13 @@ async function extractStructuredData(req: Request, url: string, html: string): P
   const bodyText = $('body').text().replace(/\s+/g, ' ').trim();
   const wordCount = bodyText.split(/\s+/).length;
 
-  // Use Claude to extract entities and facts if available
-  const anthropicKey = process.env.ANTHROPIC_API_KEY;
-  if (anthropicKey && anthropicKey !== 'your_anthropic_api_key') {
+  // Use Gemini Flash-Lite to extract entities and facts if available
+  const geminiKey = getGeminiApiKey();
+  if (geminiKey) {
     try {
-      return await extractWithClaude(req, url, title, bodyText.slice(0, 8000), tables, wordCount);
+      return await extractWithGemini(req, geminiKey, url, title, bodyText.slice(0, 8000), tables, wordCount);
     } catch (err) {
-      logger.warn('Claude extraction failed, using basic extraction', { err });
+      logger.warn('Gemini extraction failed, using basic extraction', { err });
     }
   }
 
@@ -153,24 +151,23 @@ async function extractStructuredData(req: Request, url: string, html: string): P
   return basicExtract(url, title, bodyText, tables, wordCount);
 }
 
-async function extractWithClaude(
+async function extractWithGemini(
   req: Request,
+  apiKey: string,
   url: string,
   title: string,
   text: string,
   tables: Record<string, string>[][],
   wordCount: number
 ): Promise<ExtractResult> {
-  // maxRetries: 0 — see rationale in code-reviewer.ts.
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: 25_000, maxRetries: 0 });
-
-  const response = await client.messages.create({
-    model: MODEL,
-    max_tokens: 2048,
-    messages: [
-      {
-        role: 'user',
-        content: `Extract structured data from this web page content. Return a JSON object with:
+  const model = getGeminiModels().lite;
+  const { text: raw, usage } = await generateGeminiJson({
+    apiKey,
+    model,
+    maxOutputTokens: 2048,
+    thinkingBudget: 0,
+    timeoutMs: 25_000,
+    prompt: `Extract structured data from this web page content. Return a JSON object with:
 - "entities": array of {name, type, value} (people, companies, numbers, dates, locations)
 - "facts": array of key factual statements (max 10)
 
@@ -179,19 +176,21 @@ URL: ${url}
 Content: ${text}
 
 Return only valid JSON.`,
-      },
-    ],
   });
 
-  const raw = response.content[0].type === 'text' ? response.content[0].text : '{}';
   const jsonMatch = raw.match(/\{[\s\S]*\}/);
   const parsed = jsonMatch ? (JSON.parse(jsonMatch[0]) as { entities?: ExtractedEntity[]; facts?: string[] }) : {};
 
   recordEstimatedCost(req, {
-    provider: 'anthropic',
-    source: MODEL,
-    usd: estimateAnthropicCostUSD(MODEL, response.usage),
-    detail: { endpoint: '/api/v1/extract', input_tokens: response.usage?.input_tokens, output_tokens: response.usage?.output_tokens },
+    provider: 'gemini',
+    source: model,
+    usd: estimateGeminiCostUSD(model, usage),
+    detail: {
+      endpoint: '/api/v1/extract',
+      input_tokens: usage?.promptTokenCount,
+      output_tokens: usage?.candidatesTokenCount,
+      thoughts_tokens: usage?.thoughtsTokenCount,
+    },
   });
 
   return {

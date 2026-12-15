@@ -1,13 +1,12 @@
 import { Request, Response } from 'express';
 import axios from 'axios';
-import Anthropic from '@anthropic-ai/sdk';
 import { getRedisClient } from '../../utils/redis';
 import { logger } from '../../middleware/logger';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
-import { estimateAnthropicCostUSD } from '../../utils/anthropic-cost';
+import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
+import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 
 const CACHE_TTL = 3600; // 1 hour
-const MODEL = 'claude-haiku-4-5-20251001';
 
 interface NewsSummary {
   title: string;
@@ -98,7 +97,7 @@ async function fetchAndSummarizeNews(req: Request, query: string): Promise<NewsR
     }
   }
 
-  // Build summaries, using Claude if available for better quality
+  // Build summaries, using Gemini if available for better quality
   const summaries = await buildSummaries(req, query, articles);
 
   return {
@@ -114,36 +113,38 @@ async function buildSummaries(req: Request, query: string, articles: NewsAPIArti
     return [];
   }
 
-  const anthropicKey = process.env.ANTHROPIC_API_KEY;
+  const geminiKey = getGeminiApiKey();
 
-  // Use Claude to generate better summaries if available
-  if (anthropicKey && anthropicKey !== 'your_anthropic_api_key' && articles.length > 0) {
+  // Use Gemini Flash-Lite to generate better summaries if available
+  if (geminiKey && articles.length > 0) {
     try {
-      const client = new Anthropic({ apiKey: anthropicKey, timeout: 15_000 });
+      const model = getGeminiModels().lite;
       const articleText = articles
         .slice(0, 5)
         .map((a, i) => `${i + 1}. ${a.title ?? ''}: ${a.description ?? ''}`)
         .join('\n');
 
-      const response = await client.messages.create({
-        model: MODEL,
-        max_tokens: 1024,
-        messages: [
-          {
-            role: 'user',
-            content: `Summarize these news articles about "${query}" in 1-2 sentences each. Return a JSON array with objects containing "index" (1-based) and "summary" fields only.\n\nArticles:\n${articleText}`,
-          },
-        ],
+      const { text, usage } = await generateGeminiJson({
+        apiKey: geminiKey,
+        model,
+        maxOutputTokens: 1024,
+        thinkingBudget: 0,
+        timeoutMs: 15_000,
+        prompt: `Summarize these news articles about "${query}" in 1-2 sentences each. Return a JSON array with objects containing "index" (1-based) and "summary" fields only.\n\nArticles:\n${articleText}`,
       });
 
       recordEstimatedCost(req, {
-        provider: 'anthropic',
-        source: MODEL,
-        usd: estimateAnthropicCostUSD(MODEL, response.usage),
-        detail: { endpoint: '/api/v1/news/summary', input_tokens: response.usage?.input_tokens, output_tokens: response.usage?.output_tokens },
+        provider: 'gemini',
+        source: model,
+        usd: estimateGeminiCostUSD(model, usage),
+        detail: {
+          endpoint: '/api/v1/news/summary',
+          input_tokens: usage?.promptTokenCount,
+          output_tokens: usage?.candidatesTokenCount,
+          thoughts_tokens: usage?.thoughtsTokenCount,
+        },
       });
 
-      const text = response.content[0].type === 'text' ? response.content[0].text : '';
       const jsonMatch = text.match(/\[[\s\S]*\]/);
       if (jsonMatch) {
         const aiSummaries = JSON.parse(jsonMatch[0]) as Array<{ index: number; summary: string }>;
@@ -160,7 +161,7 @@ async function buildSummaries(req: Request, query: string, articles: NewsAPIArti
         });
       }
     } catch (err) {
-      logger.warn('Claude summarization failed, using raw descriptions', { err });
+      logger.warn('Gemini summarization failed, using raw descriptions', { err });
     }
   }
 

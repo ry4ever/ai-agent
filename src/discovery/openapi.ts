@@ -49,7 +49,7 @@ export function openapiHandler(_req: Request, res: Response): void {
               'Payment Required. The response body is empty; the x402 PaymentRequired payload is base64-encoded in the `payment-required` response header. Clients using @x402/fetch or any x402-aware client will sign and retry automatically.',
           },
           '400': { description: 'Invalid request body (POST endpoints) — rejected before payment settlement.' },
-          '502': { description: 'Upstream failure (Anthropic or external data provider). Payment is cancelled, no settlement.' },
+          '502': { description: 'Upstream failure (Gemini or external data provider). Payment is cancelled, no settlement.' },
         },
       },
     };

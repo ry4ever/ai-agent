@@ -1,14 +1,13 @@
 import { Request, Response } from 'express';
-import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { logger } from '../../middleware/logger';
 import { safeFetch, SsrfError } from '../../utils/ssrf-guard';
 import { serializeError } from '../../utils/serialize-error';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
-import { estimateAnthropicCostUSD } from '../../utils/anthropic-cost';
+import { estimateGeminiCostUSD, type GeminiUsage } from '../../utils/gemini-cost';
+import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 
 const AI_TIMEOUT_MS = 25_000;
-const MODEL = 'claude-sonnet-4-6';
 
 export const ContractRequestSchema = z.object({
   url: z.string().url().optional(),
@@ -55,8 +54,8 @@ export async function contractAnalyzerHandler(req: Request, res: Response): Prom
     return;
   }
 
-  const anthropicKey = process.env.ANTHROPIC_API_KEY;
-  if (!anthropicKey || anthropicKey === 'your_anthropic_api_key') {
+  const geminiKey = getGeminiApiKey();
+  if (!geminiKey) {
     res.status(503).json({ error: 'AI service not configured' });
     return;
   }
@@ -84,12 +83,17 @@ export async function contractAnalyzerHandler(req: Request, res: Response): Prom
       return;
     }
 
-    const { result: analysis, usage } = await analyzeContract(contractText, anthropicKey);
+    const { result: analysis, usage, model } = await analyzeContract(contractText, geminiKey);
     recordEstimatedCost(req, {
-      provider: 'anthropic',
-      source: MODEL,
-      usd: estimateAnthropicCostUSD(MODEL, usage),
-      detail: { endpoint: '/api/v1/analyze/contract', input_tokens: usage?.input_tokens, output_tokens: usage?.output_tokens },
+      provider: 'gemini',
+      source: model,
+      usd: estimateGeminiCostUSD(model, usage),
+      detail: {
+        endpoint: '/api/v1/analyze/contract',
+        input_tokens: usage?.promptTokenCount,
+        output_tokens: usage?.candidatesTokenCount,
+        thoughts_tokens: usage?.thoughtsTokenCount,
+      },
     });
     res.json(analysis);
   } catch (err) {
@@ -121,23 +125,25 @@ async function fetchContractText(url: string): Promise<string> {
   return buffer.toString('utf-8').replace(/[\x00-\x1F\x7F-\xFF]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 50000);
 }
 
-async function analyzeContract(contractText: string, apiKey: string): Promise<{ result: ContractAnalysis; usage: Anthropic.Messages.Usage | undefined }> {
-  // maxRetries: 0 — see rationale in code-reviewer.ts (same reason).
-  const client = new Anthropic({ apiKey, timeout: AI_TIMEOUT_MS, maxRetries: 0 });
+async function analyzeContract(
+  contractText: string,
+  apiKey: string
+): Promise<{ result: ContractAnalysis; usage: GeminiUsage | undefined; model: string }> {
+  const model = getGeminiModels().standard;
 
   // Truncate to fit context window while keeping key parts
   const truncated = contractText.length > 80000
     ? contractText.slice(0, 40000) + '\n\n[... MIDDLE SECTION TRUNCATED ...]\n\n' + contractText.slice(-20000)
     : contractText;
 
-  const response = await client.messages.create({
-    model: MODEL,
-    max_tokens: 4096,
-    system: SYSTEM_PROMPT,
-    messages: [
-      {
-        role: 'user',
-        content: `Analyze this contract and return a JSON object with these exact fields:
+  const { text: raw, usage } = await generateGeminiJson({
+    apiKey,
+    model,
+    maxOutputTokens: 4096,
+    thinkingBudget: 2048,
+    timeoutMs: AI_TIMEOUT_MS,
+    systemInstruction: SYSTEM_PROMPT,
+    prompt: `Analyze this contract and return a JSON object with these exact fields:
 {
   "summary": "string (plain-English overview)",
   "keyTerms": [{"term": "string", "value": "string", "page": number|null}],
@@ -148,13 +154,10 @@ async function analyzeContract(contractText: string, apiKey: string): Promise<{ 
 
 CONTRACT:
 ${truncated}`,
-      },
-    ],
   });
 
-  const raw = response.content[0].type === 'text' ? response.content[0].text : '{}';
   const jsonMatch = raw.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) throw new Error('No JSON in Claude response');
+  if (!jsonMatch) throw new Error('No JSON in Gemini response');
 
   const parsed = JSON.parse(jsonMatch[0]) as Omit<ContractAnalysis, 'analyzedAt'>;
 
@@ -164,6 +167,7 @@ ${truncated}`,
       overallRiskScore: Math.max(1, Math.min(10, parsed.overallRiskScore)),
       analyzedAt: new Date().toISOString(),
     },
-    usage: response.usage,
+    usage,
+    model,
   };
 }

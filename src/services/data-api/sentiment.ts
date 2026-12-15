@@ -1,7 +1,11 @@
 import { Request, Response } from 'express';
 import axios from 'axios';
+import * as cheerio from 'cheerio';
 import { getRedisClient } from '../../utils/redis';
 import { logger } from '../../middleware/logger';
+import { recordEstimatedCost } from '../../utils/cost-tracker';
+import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
+import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 
 const CACHE_TTL = 300; // 5 minutes
 
@@ -39,7 +43,7 @@ export async function sentimentHandler(req: Request, res: Response): Promise<voi
   }
 
   try {
-    const result = await fetchSentiment(ticker);
+    const result = await fetchSentiment(req, ticker);
 
     // Cache the result
     if (redis) {
@@ -53,7 +57,7 @@ export async function sentimentHandler(req: Request, res: Response): Promise<voi
   }
 }
 
-async function fetchSentiment(ticker: string): Promise<SentimentResult> {
+async function fetchSentiment(req: Request, ticker: string): Promise<SentimentResult> {
   const apiKey = process.env.ALPHA_VANTAGE_API_KEY;
 
   // Alpha Vantage News Sentiment API
@@ -79,8 +83,8 @@ async function fetchSentiment(ticker: string): Promise<SentimentResult> {
     }
   }
 
-  // Fallback: scrape finviz
-  return scrapeFinvizSentiment(ticker);
+  // Fallback: scrape Finviz / Yahoo Finance headlines + Gemini Flash-Lite scoring
+  return scrapeAndScoreSentiment(req, ticker);
 }
 
 interface AlphaVantageNewsItem {
@@ -131,19 +135,107 @@ function parseAlphaVantageSentiment(
   };
 }
 
-async function scrapeFinvizSentiment(ticker: string): Promise<SentimentResult> {
+async function scrapeAndScoreSentiment(req: Request, ticker: string): Promise<SentimentResult> {
+  let finvizHtml = '';
+  const headlines: string[] = [];
+
   try {
-    const resp = await axios.get(`https://finviz.com/quote.ashx?t=${ticker}`, {
+    const resp = await axios.get(`https://finviz.com/quote.ashx?t=${encodeURIComponent(ticker)}`, {
       timeout: 8000,
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; AgentBot/1.0)',
       },
     });
+    finvizHtml = resp.data as string;
 
-    const html = resp.data as string;
+    const $ = cheerio.load(finvizHtml);
+    $('#news-table a.tab-link-news, table.fullview-news-outer a').each((_, el) => {
+      const text = $(el).text().trim();
+      if (text.length > 10 && headlines.length < 15) {
+        headlines.push(text);
+      }
+    });
+  } catch (err) {
+    logger.warn('Finviz scrape failed', { ticker, err });
+  }
 
-    // Extract analyst ratings from finviz HTML
-    const ratingMatch = html.match(/Recom[a-z]*.*?(\d+\.\d+)/i);
+  // Secondary free headline source: Yahoo Finance RSS
+  if (headlines.length === 0) {
+    try {
+      const rssResp = await axios.get(
+        `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(ticker)}&region=US&lang=en-US`,
+        {
+          timeout: 6000,
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AgentBot/1.0)' },
+        }
+      );
+      const $rss = cheerio.load(rssResp.data as string, { xmlMode: true });
+      $rss('item > title').each((_, el) => {
+        const text = $rss(el).text().trim();
+        if (text.length > 10 && headlines.length < 15) {
+          headlines.push(text);
+        }
+      });
+    } catch (err) {
+      logger.warn('Yahoo Finance RSS fetch failed', { ticker, err });
+    }
+  }
+
+  // Score scraped headlines with Gemini Flash-Lite when available
+  const geminiKey = getGeminiApiKey();
+  if (geminiKey && headlines.length > 0) {
+    try {
+      const model = getGeminiModels().lite;
+      const { text: raw, usage } = await generateGeminiJson({
+        apiKey: geminiKey,
+        model,
+        maxOutputTokens: 256,
+        thinkingBudget: 0,
+        timeoutMs: 10_000,
+        prompt: `Score the overall market sentiment for ticker "${ticker}" based strictly on these recent news headlines. Return ONLY a JSON object: {"score": number} where score is between -1.0 (very bearish) and 1.0 (very bullish), with 0.0 for neutral.
+
+Headlines:
+${headlines.map((h, i) => `${i + 1}. ${h}`).join('\n')}`,
+      });
+
+      recordEstimatedCost(req, {
+        provider: 'gemini',
+        source: model,
+        usd: estimateGeminiCostUSD(model, usage),
+        detail: {
+          endpoint: '/api/v1/sentiment',
+          ticker,
+          headlines: headlines.length,
+          input_tokens: usage?.promptTokenCount,
+          output_tokens: usage?.candidatesTokenCount,
+          thoughts_tokens: usage?.thoughtsTokenCount,
+        },
+      });
+
+      const jsonMatch = raw.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]) as { score?: unknown };
+        const numeric = Number(parsed.score);
+        if (Number.isFinite(numeric)) {
+          const clamped = Math.max(-1, Math.min(1, numeric));
+          return {
+            ticker,
+            score: parseFloat(clamped.toFixed(4)),
+            label: scoreToLabel(clamped),
+            volume: headlines.length,
+            sources: headlines.length,
+            cachedAt: new Date().toISOString(),
+          };
+        }
+      }
+    } catch (err) {
+      logger.warn('Gemini sentiment scoring failed, falling back to analyst rating', { ticker, err });
+    }
+  }
+
+  // Fallback: extract analyst ratings from Finviz HTML
+  if (finvizHtml) {
+    const ratingMatch = finvizHtml.match(/Recom[a-z]*.*?(\d+\.\d+)/i);
     if (ratingMatch) {
       // Finviz recommendation: 1=Strong Buy, 5=Strong Sell → convert to -1 to 1
       const rating = parseFloat(ratingMatch[1]);
@@ -152,13 +244,11 @@ async function scrapeFinvizSentiment(ticker: string): Promise<SentimentResult> {
         ticker,
         score: parseFloat(score.toFixed(4)),
         label: scoreToLabel(score),
-        volume: 0,
+        volume: headlines.length,
         sources: 1,
         cachedAt: new Date().toISOString(),
       };
     }
-  } catch (err) {
-    logger.warn('Finviz scrape failed', { ticker, err });
   }
 
   // Last resort: neutral score

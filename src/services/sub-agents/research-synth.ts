@@ -1,11 +1,11 @@
 import { Request, Response } from 'express';
 import axios from 'axios';
-import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { logger } from '../../middleware/logger';
 import { serializeError } from '../../utils/serialize-error';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
-import { estimateAnthropicCostUSD } from '../../utils/anthropic-cost';
+import { estimateGeminiCostUSD, type GeminiUsage } from '../../utils/gemini-cost';
+import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 
 export const ResearchRequestSchema = z.object({
   question: z.string().min(10).max(500),
@@ -49,8 +49,8 @@ export async function researchSynthHandler(req: Request, res: Response): Promise
     return;
   }
 
-  const anthropicKey = process.env.ANTHROPIC_API_KEY;
-  if (!anthropicKey || anthropicKey === 'your_anthropic_api_key') {
+  const geminiKey = getGeminiApiKey();
+  if (!geminiKey) {
     res.status(503).json({ error: 'AI service not configured' });
     return;
   }
@@ -58,12 +58,18 @@ export async function researchSynthHandler(req: Request, res: Response): Promise
   const { question, depth } = parseResult.data;
 
   try {
-    const { result, usage, model } = await synthesizeResearch({ question, depth, apiKey: anthropicKey });
+    const { result, usage, model } = await synthesizeResearch({ question, depth, apiKey: geminiKey });
     recordEstimatedCost(req, {
-      provider: 'anthropic',
+      provider: 'gemini',
       source: model,
-      usd: estimateAnthropicCostUSD(model, usage),
-      detail: { endpoint: '/api/v1/research', depth, input_tokens: usage?.input_tokens, output_tokens: usage?.output_tokens },
+      usd: estimateGeminiCostUSD(model, usage),
+      detail: {
+        endpoint: '/api/v1/research',
+        depth,
+        input_tokens: usage?.promptTokenCount,
+        output_tokens: usage?.candidatesTokenCount,
+        thoughts_tokens: usage?.thoughtsTokenCount,
+      },
     });
     res.json(result);
   } catch (err) {
@@ -76,29 +82,29 @@ async function synthesizeResearch(params: {
   question: string;
   depth: 'quick' | 'standard' | 'deep';
   apiKey: string;
-}): Promise<{ result: ResearchResult; usage: Anthropic.Messages.Usage | undefined; model: string }> {
+}): Promise<{ result: ResearchResult; usage: GeminiUsage | undefined; model: string }> {
   const { question, depth, apiKey } = params;
 
   // Gather sources from news API if available
   const sources = await gatherSources(question, depth);
 
-  // maxRetries: 0 — see rationale in code-reviewer.ts.
-  const client = new Anthropic({ apiKey, timeout: 45_000, maxRetries: 0 });
   const sourcesContext = sources.length > 0
     ? `\n\nRelevant sources found:\n${sources.map((s, i) => `${i + 1}. ${s.title} (${s.url}): ${s.snippet}`).join('\n')}`
     : '';
 
-  const maxTokens = depth === 'deep' ? 6000 : depth === 'standard' ? 4000 : 2000;
-  const model = depth === 'quick' ? 'claude-haiku-4-5-20251001' : 'claude-sonnet-4-6';
+  const models = getGeminiModels();
+  const maxOutputTokens = depth === 'deep' ? 6000 : depth === 'standard' ? 4000 : 2000;
+  const thinkingBudget = depth === 'deep' ? 4096 : depth === 'standard' ? 2048 : 0;
+  const model = depth === 'quick' ? models.lite : depth === 'deep' ? models.deep : models.standard;
 
-  const response = await client.messages.create({
+  const { text: raw, usage } = await generateGeminiJson({
+    apiKey,
     model,
-    max_tokens: maxTokens,
-    system: SYSTEM_PROMPT,
-    messages: [
-      {
-        role: 'user',
-        content: `Research question: "${question}"${sourcesContext}
+    maxOutputTokens,
+    thinkingBudget,
+    timeoutMs: 45_000,
+    systemInstruction: SYSTEM_PROMPT,
+    prompt: `Research question: "${question}"${sourcesContext}
 
 Return a JSON object:
 {
@@ -108,17 +114,14 @@ Return a JSON object:
   "citations": [{"title": "string", "url": "string", "relevance": number (0-1)}],
   "confidence": number (0-1)
 }`,
-      },
-    ],
   });
 
-  const raw = response.content[0].type === 'text' ? response.content[0].text : '{}';
   const jsonMatch = raw.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) throw new Error('No JSON in Claude response');
+  if (!jsonMatch) throw new Error('No JSON in Gemini response');
 
   const parsed = JSON.parse(jsonMatch[0]) as Omit<ResearchResult, 'question' | 'generatedAt'>;
 
-  // Merge gathered sources with any Claude-generated citations
+  // Merge gathered sources with any Gemini-generated citations
   const allCitations = [
     ...sources.slice(0, 3).map((s) => ({ title: s.title, url: s.url, relevance: 0.8 })),
     ...(parsed.citations ?? []),
@@ -134,7 +137,7 @@ Return a JSON object:
       confidence: Math.max(0, Math.min(1, parsed.confidence ?? 0.5)),
       generatedAt: new Date().toISOString(),
     },
-    usage: response.usage,
+    usage,
     model,
   };
 }

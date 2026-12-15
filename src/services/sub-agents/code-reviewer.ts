@@ -1,12 +1,10 @@
 import { Request, Response } from 'express';
-import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { logger } from '../../middleware/logger';
 import { serializeError } from '../../utils/serialize-error';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
-import { estimateAnthropicCostUSD } from '../../utils/anthropic-cost';
-
-const MODEL = 'claude-sonnet-4-6';
+import { estimateGeminiCostUSD, type GeminiUsage } from '../../utils/gemini-cost';
+import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 
 export const CodeReviewRequestSchema = z.object({
   code: z.string().max(100_000),
@@ -54,8 +52,8 @@ export async function codeReviewerHandler(req: Request, res: Response): Promise<
     return;
   }
 
-  const anthropicKey = process.env.ANTHROPIC_API_KEY;
-  if (!anthropicKey || anthropicKey === 'your_anthropic_api_key') {
+  const geminiKey = getGeminiApiKey();
+  if (!geminiKey) {
     res.status(503).json({ error: 'AI service not configured' });
     return;
   }
@@ -63,12 +61,17 @@ export async function codeReviewerHandler(req: Request, res: Response): Promise<
   const { code, language, filename, context } = parseResult.data;
 
   try {
-    const { result, usage } = await reviewCode({ code, language, filename, context, apiKey: anthropicKey });
+    const { result, usage, model } = await reviewCode({ code, language, filename, context, apiKey: geminiKey });
     recordEstimatedCost(req, {
-      provider: 'anthropic',
-      source: MODEL,
-      usd: estimateAnthropicCostUSD(MODEL, usage),
-      detail: { endpoint: '/api/v1/review/code', input_tokens: usage?.input_tokens, output_tokens: usage?.output_tokens },
+      provider: 'gemini',
+      source: model,
+      usd: estimateGeminiCostUSD(model, usage),
+      detail: {
+        endpoint: '/api/v1/review/code',
+        input_tokens: usage?.promptTokenCount,
+        output_tokens: usage?.candidatesTokenCount,
+        thoughts_tokens: usage?.thoughtsTokenCount,
+      },
     });
     res.json(result);
   } catch (err) {
@@ -83,25 +86,21 @@ async function reviewCode(params: {
   filename?: string;
   context?: string;
   apiKey: string;
-}): Promise<{ result: CodeReviewResult; usage: Anthropic.Messages.Usage | undefined }> {
+}): Promise<{ result: CodeReviewResult; usage: GeminiUsage | undefined; model: string }> {
   const { code, language, filename, context, apiKey } = params;
-  // maxRetries: 0 so Anthropic SDK's default 2 retries don't balloon a 30s
-  // timeout into 90s of hanging. Paywall cancels settlement on the eventual
-  // 5xx (PR #4), so failing fast costs the user nothing and lets us
-  // reproduce + debug faster.
-  const client = new Anthropic({ apiKey, timeout: 25_000, maxRetries: 0 });
+  const model = getGeminiModels().standard;
 
   const langHint = language ?? (filename ? inferLanguage(filename) : 'unknown');
   const contextNote = context ? `\nContext: ${context}` : '';
 
-  const response = await client.messages.create({
-    model: MODEL,
-    max_tokens: 4096,
-    system: SYSTEM_PROMPT,
-    messages: [
-      {
-        role: 'user',
-        content: `Review this ${langHint} code${filename ? ` from file: ${filename}` : ''}${contextNote}.
+  const { text: raw, usage } = await generateGeminiJson({
+    apiKey,
+    model,
+    maxOutputTokens: 4096,
+    thinkingBudget: 1024,
+    timeoutMs: 25_000,
+    systemInstruction: SYSTEM_PROMPT,
+    prompt: `Review this ${langHint} code${filename ? ` from file: ${filename}` : ''}${contextNote}.
 
 Return a JSON object with:
 {
@@ -116,13 +115,10 @@ CODE:
 \`\`\`${langHint}
 ${code}
 \`\`\``,
-      },
-    ],
   });
 
-  const raw = response.content[0].type === 'text' ? response.content[0].text : '{}';
   const jsonMatch = raw.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) throw new Error('No JSON in Claude response');
+  if (!jsonMatch) throw new Error('No JSON in Gemini response');
 
   const parsed = JSON.parse(jsonMatch[0]) as Omit<CodeReviewResult, 'reviewedAt'>;
 
@@ -132,7 +128,8 @@ ${code}
       overallScore: Math.max(1, Math.min(10, parsed.overallScore)),
       reviewedAt: new Date().toISOString(),
     },
-    usage: response.usage,
+    usage,
+    model,
   };
 }
 

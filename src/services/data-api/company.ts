@@ -4,6 +4,9 @@ import * as cheerio from 'cheerio';
 import { getRedisClient } from '../../utils/redis';
 import { logger } from '../../middleware/logger';
 import { safeFetch } from '../../utils/ssrf-guard';
+import { recordEstimatedCost } from '../../utils/cost-tracker';
+import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
+import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 
 const CACHE_TTL = 86400; // 24 hours
 
@@ -44,7 +47,7 @@ export async function companyHandler(req: Request, res: Response): Promise<void>
   }
 
   try {
-    const result = await fetchCompanyProfile(domain);
+    const result = await fetchCompanyProfile(req, domain);
 
     if (redis) {
       await redis.setex(cacheKey, CACHE_TTL, JSON.stringify(result)).catch(() => {});
@@ -57,7 +60,7 @@ export async function companyHandler(req: Request, res: Response): Promise<void>
   }
 }
 
-async function fetchCompanyProfile(domain: string): Promise<CompanyProfile> {
+async function fetchCompanyProfile(req: Request, domain: string): Promise<CompanyProfile> {
   const profile: CompanyProfile = {
     domain,
     name: '',
@@ -87,8 +90,8 @@ async function fetchCompanyProfile(domain: string): Promise<CompanyProfile> {
     }
   }
 
-  // Fallback: scrape company website
-  return scrapeCompanyWebsite(domain, profile);
+  // Fallback: scrape company website (+ Gemini Flash-Lite structured extraction)
+  return scrapeCompanyWebsite(req, domain, profile);
 }
 
 interface ClearbitCompany {
@@ -123,7 +126,11 @@ function mapClearbitToProfile(domain: string, data: ClearbitCompany): CompanyPro
   };
 }
 
-async function scrapeCompanyWebsite(domain: string, profile: CompanyProfile): Promise<CompanyProfile> {
+async function scrapeCompanyWebsite(
+  req: Request,
+  domain: string,
+  profile: CompanyProfile
+): Promise<CompanyProfile> {
   try {
     const url = `https://${domain}`;
     const resp = await safeFetch(url, {
@@ -159,10 +166,110 @@ async function scrapeCompanyWebsite(domain: string, profile: CompanyProfile): Pr
         profile.socialLinks.github = href;
       }
     });
+
+    // Collect lightweight tech hints from meta/scripts before stripping noise
+    const techHints: string[] = [];
+    const generator = $('meta[name="generator"]').attr('content');
+    if (generator) techHints.push(`generator:${generator}`);
+    $('script[src]').each((_, el) => {
+      const src = $(el).attr('src') ?? '';
+      if (src && techHints.length < 15) techHints.push(src.slice(0, 120));
+    });
+
+    $('script, style, noscript, svg').remove();
+    const bodyText = $('body').text().replace(/\s+/g, ' ').trim().slice(0, 5000);
+
+    const geminiKey = getGeminiApiKey();
+    if (geminiKey && bodyText.length > 40) {
+      await enrichCompanyWithGemini(req, geminiKey, domain, profile, bodyText, techHints);
+    }
   } catch (err) {
     logger.warn('Website scrape failed', { domain, err });
     profile.name = domain;
   }
 
   return profile;
+}
+
+interface GeminiCompanyFields {
+  name?: string;
+  description?: string;
+  industry?: string;
+  employeeCount?: string;
+  founded?: string;
+  location?: string;
+  techStack?: string[];
+}
+
+async function enrichCompanyWithGemini(
+  req: Request,
+  apiKey: string,
+  domain: string,
+  profile: CompanyProfile,
+  bodyText: string,
+  techHints: string[]
+): Promise<void> {
+  try {
+    const model = getGeminiModels().lite;
+    const { text: raw, usage } = await generateGeminiJson({
+      apiKey,
+      model,
+      maxOutputTokens: 512,
+      thinkingBudget: 0,
+      timeoutMs: 10_000,
+      prompt: `Extract a structured company profile for "${domain}" using ONLY the provided homepage text and script/meta hints. Do not guess or fabricate facts that are not supported by the input — use "Unknown" for missing scalar fields and [] for missing arrays.
+
+Return a JSON object with:
+{
+  "name": "string",
+  "description": "string (1-2 concise sentences)",
+  "industry": "string (e.g. Financial Technology, Developer Tools, or Unknown)",
+  "employeeCount": "string (e.g. 50-200, or Unknown if not stated)",
+  "founded": "string (4-digit year or Unknown if not stated)",
+  "location": "string (City, Country or Unknown if not stated)",
+  "techStack": ["string (only technologies clearly evidenced by scripts/meta/page text)"]
+}
+
+Existing scraped name: ${profile.name}
+Existing meta description: ${profile.description}
+Script/meta hints: ${techHints.join(', ')}
+Homepage text:
+${bodyText}`,
+    });
+
+    recordEstimatedCost(req, {
+      provider: 'gemini',
+      source: model,
+      usd: estimateGeminiCostUSD(model, usage),
+      detail: {
+        endpoint: '/api/v1/company',
+        domain,
+        input_tokens: usage?.promptTokenCount,
+        output_tokens: usage?.candidatesTokenCount,
+        thoughts_tokens: usage?.thoughtsTokenCount,
+      },
+    });
+
+    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) return;
+
+    const parsed = JSON.parse(jsonMatch[0]) as GeminiCompanyFields;
+    if (parsed.name && parsed.name !== 'Unknown' && !profile.name) profile.name = parsed.name;
+    if (parsed.description && parsed.description !== 'Unknown' && !profile.description) {
+      profile.description = parsed.description;
+    }
+    if (parsed.industry && parsed.industry !== 'Unknown') profile.industry = parsed.industry;
+    if (parsed.employeeCount && parsed.employeeCount !== 'Unknown') {
+      profile.employeeCount = parsed.employeeCount;
+    }
+    if (parsed.founded && parsed.founded !== 'Unknown') profile.founded = parsed.founded;
+    if (parsed.location && parsed.location !== 'Unknown') profile.location = parsed.location;
+    if (Array.isArray(parsed.techStack) && parsed.techStack.length > 0) {
+      profile.techStack = parsed.techStack
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        .slice(0, 15);
+    }
+  } catch (err) {
+    logger.warn('Gemini company enrichment failed, returning scraped fields', { domain, err });
+  }
 }
