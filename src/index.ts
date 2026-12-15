@@ -11,6 +11,10 @@ import {
   initZeroClickBilling,
   type ZeroClickRequest,
 } from './middleware/zeroclick-billing';
+import {
+  zeroClickLinkHeader,
+  zeroClickMarkdownNegotiation,
+} from './middleware/zeroclick-site';
 import { initWallet } from './payments/wallet';
 import { runMigrations, closePool } from './db/queries';
 import { closeRedis } from './utils/redis';
@@ -48,14 +52,16 @@ const PORT = parseInt(process.env.PORT ?? '3000', 10);
 app.set('trust proxy', 1);
 
 // --- Core middleware ---
-// Helmet with permissive CSP for the inline-styled landing + paywall HTML pages
+// Helmet with CSP permitting inline-styled landing + paywall pages and ZeroClick storefront assets
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdn.zeroclick.io'],
+      connectSrc: ["'self'", 'https://api.zeroclick.io'],
+      frameSrc: ["'self'", 'https://pay.agents.aiscale.pro'],
       styleSrc: ["'self'", "'unsafe-inline'"],
-      imgSrc: ["'self'", 'data:'],
+      imgSrc: ["'self'", 'data:', 'https://pay.agents.aiscale.pro'],
     },
   },
 }));
@@ -88,6 +94,8 @@ app.use(
 );
 app.use(requestLogger);
 app.use(rateLimitByAgent);
+app.use(zeroClickLinkHeader);
+app.use(zeroClickMarkdownNegotiation);
 
 // --- Discovery / utility (no paywall) ---
 app.get('/', landingHandler);

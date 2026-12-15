@@ -11,6 +11,7 @@ import { normalizeCdpApiKeySecret } from '../utils/pem';
 import type { RouteConfig } from '@x402/core/server';
 import { FACILITATOR_URL } from '../config/network';
 import { revenueTrackerHook } from '../payments/revenue-tracker';
+import { ZEROCLICK_AGENT_CALLOUT, ZEROCLICK_HEAD_TAGS } from './zeroclick-site';
 
 // The CDP SDK's facilitator config needs a PKCS#8-formatted key. Previously
 // this module mutated `process.env.CDP_API_KEY_SECRET` at module load, which
@@ -44,6 +45,7 @@ const aiscalePaywallProvider: PaywallProvider = {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Payment Required — ${appName}</title>
+  ${ZEROCLICK_HEAD_TAGS}
   <style>
     body { font-family: system-ui, sans-serif; background: #0a0a0a; color: #e5e5e5; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
     .card { background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 12px; padding: 2rem; max-width: 420px; width: 90%; text-align: center; }
@@ -55,6 +57,7 @@ const aiscalePaywallProvider: PaywallProvider = {
   </style>
 </head>
 <body>
+${ZEROCLICK_AGENT_CALLOUT}
   <div class="card">
     <h1>Payment Required</h1>
     <div class="amount">$${displayAmount}</div>

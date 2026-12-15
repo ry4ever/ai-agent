@@ -1,6 +1,11 @@
 import { Request, Response } from 'express';
 import { SERVICE_DEFINITIONS } from '../config/services';
 import { getNetworkLabel, isMainnet, BAZAAR_DISCOVERY_URL } from '../config/network';
+import {
+  ZEROCLICK_AGENT_CALLOUT,
+  ZEROCLICK_BADGE_DARK,
+  ZEROCLICK_HEAD_TAGS,
+} from '../middleware/zeroclick-site';
 
 const AGENT_BASE = process.env.AGENT_URL ?? 'https://agents.aiscale.pro';
 
@@ -52,6 +57,7 @@ export function landingHandler(_req: Request, res: Response): void {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AiScale Agent Services — Pay-Per-Call AI APIs on Base</title>
   <meta name="description" content="Production-ready AI APIs secured by x402 micropayments on Base. No keys, no subscriptions — pay per call in USDC.">
+  ${ZEROCLICK_HEAD_TAGS}
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -272,6 +278,7 @@ export function landingHandler(_req: Request, res: Response): void {
   </style>
 </head>
 <body>
+${ZEROCLICK_AGENT_CALLOUT}
 
 <nav>
   <div class="inner">
@@ -545,6 +552,9 @@ MCP_PRIVATE_KEY=0x... aiscale-pay sentiment AAPL</div>
 
 <footer>
   <p>AiScale Agent Services · Powered by <a href="https://x402.org" target="_blank" rel="noopener">x402</a> · Payments settled on <a href="https://base.org" target="_blank" rel="noopener">Base</a></p>
+  <div style="margin-top:1rem">
+    ${ZEROCLICK_BADGE_DARK}
+  </div>
 </footer>
 
 <script>
@@ -564,5 +574,6 @@ MCP_PRIVATE_KEY=0x... aiscale-pay sentiment AAPL</div>
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=300');
+  res.vary('Accept');
   res.send(html);
 }
