@@ -6,6 +6,11 @@ import helmet from 'helmet';
 import { requestLogger, logger } from './middleware/logger';
 import { initRateLimiter, rateLimitByAgent } from './middleware/rate-limiter';
 import { getPaywall } from './middleware/x402-paywall';
+import {
+  createBillingMiddleware,
+  initZeroClickBilling,
+  type ZeroClickRequest,
+} from './middleware/zeroclick-billing';
 import { initWallet } from './payments/wallet';
 import { runMigrations, closePool } from './db/queries';
 import { closeRedis } from './utils/redis';
@@ -29,7 +34,6 @@ import { robotsHandler } from './discovery/robots';
 import { llmsHandler } from './discovery/llms';
 import { openapiHandler } from './discovery/openapi';
 import { requireAdmin } from './middleware/admin-auth';
-import { validateBody } from './middleware/validate-body';
 import { methodNotAllowedHandler } from './middleware/method-not-allowed';
 import { mcpHttpHandler } from './mcp/http-server';
 import { ExtractRequestSchema } from './services/data-api/extract';
@@ -72,7 +76,16 @@ app.use(
 );
 // 1mb comfortably exceeds the largest paid-endpoint zod schema (~500kb) while
 // shrinking the unpaid-rejection payload budget by 10x.
-app.use(express.json({ limit: '1mb' }));
+// Preserve exact raw body bytes so ZeroClick's HMAC-SHA256 signature check
+// hashes the wire payload rather than re-serialized JSON.
+app.use(
+  express.json({
+    limit: '1mb',
+    verify: (req, _res, buf) => {
+      (req as ZeroClickRequest).rawBody = buf;
+    },
+  })
+);
 app.use(requestLogger);
 app.use(rateLimitByAgent);
 
@@ -99,31 +112,65 @@ app.post('/mcp', mcpHttpHandler());
 app.get('/mcp', mcpHttpHandler()); // SSE stream for server-initiated notifications
 app.delete('/mcp', mcpHttpHandler()); // session termination
 
-// --- x402 Paywalled Routes ---
-// A single paymentMiddleware instance (from x402-bazaar-config.ts) covers all routes.
+// --- Billable Routes (ZeroClick + x402 dual-rail) ---
+// Requests carrying `zc-signature` go through ZeroClick's billing guard and
+// report synchronous usage via `zc-usage` on 2xx responses.
+// Direct / MCP requests without `zc-signature` use the x402 paywall.
 
 function mountPaywalledRoutes(): void {
   const paywall = getPaywall();
 
-  // Revenue is recorded by the x402 resource server's AfterSettleHook
-  // (see src/middleware/x402-paywall.ts), so no per-route tracking middleware
-  // is needed here — the hook only fires on successful settlement, so
-  // cancelled payments on 4xx/5xx no longer leave ghost DB rows.
+  // x402 revenue is recorded by the resource server's AfterSettleHook
+  // (see src/middleware/x402-paywall.ts), and ZeroClick usage is stamped
+  // synchronously on 2xx responses by createBillingMiddleware.
 
   // Data API
-  app.get('/api/v1/sentiment/:ticker', paywall, sentimentHandler);
-  app.get('/api/v1/company/:domain', paywall, companyHandler);
-  app.get('/api/v1/enrich/email/:email', paywall, enrichHandler);
-  app.get('/api/v1/news/summary', paywall, newsHandler);
-  // POST routes validate the body BEFORE the paywall. A bad body short-
-  // circuits with 400 before any x402 verification runs — avoiding a
-  // facilitator round-trip plus the verify-then-cancel cycle entirely.
-  app.post('/api/v1/extract', validateBody(ExtractRequestSchema), paywall, extractHandler);
+  app.get(
+    '/api/v1/sentiment/:ticker',
+    createBillingMiddleware('GET /api/v1/sentiment/:ticker', paywall),
+    sentimentHandler
+  );
+  app.get(
+    '/api/v1/company/:domain',
+    createBillingMiddleware('GET /api/v1/company/:domain', paywall),
+    companyHandler
+  );
+  app.get(
+    '/api/v1/enrich/email/:email',
+    createBillingMiddleware('GET /api/v1/enrich/email/:email', paywall),
+    enrichHandler
+  );
+  app.get(
+    '/api/v1/news/summary',
+    createBillingMiddleware('GET /api/v1/news/summary', paywall),
+    newsHandler
+  );
+  // POST routes: x402 requests validate body before the paywall (avoiding a
+  // facilitator round-trip on 400); ZeroClick requests run the billing guard
+  // first so probes/denials return 401/402, then validate body and never stamp
+  // zc-usage on 400s.
+  app.post(
+    '/api/v1/extract',
+    createBillingMiddleware('POST /api/v1/extract', paywall, ExtractRequestSchema),
+    extractHandler
+  );
 
   // Sub-agent services
-  app.post('/api/v1/analyze/contract', validateBody(ContractRequestSchema), paywall, contractAnalyzerHandler);
-  app.post('/api/v1/review/code', validateBody(CodeReviewRequestSchema), paywall, codeReviewerHandler);
-  app.post('/api/v1/research', validateBody(ResearchRequestSchema), paywall, researchSynthHandler);
+  app.post(
+    '/api/v1/analyze/contract',
+    createBillingMiddleware('POST /api/v1/analyze/contract', paywall, ContractRequestSchema),
+    contractAnalyzerHandler
+  );
+  app.post(
+    '/api/v1/review/code',
+    createBillingMiddleware('POST /api/v1/review/code', paywall, CodeReviewRequestSchema),
+    codeReviewerHandler
+  );
+  app.post(
+    '/api/v1/research',
+    createBillingMiddleware('POST /api/v1/research', paywall, ResearchRequestSchema),
+    researchSynthHandler
+  );
 }
 
 // --- Startup ---
@@ -163,7 +210,10 @@ async function start(): Promise<void> {
     // Initialize rate limiter
     initRateLimiter();
 
-    // Mount all paywalled routes
+    // Initialize ZeroClick billing client (optional if env vars are unset)
+    await initZeroClickBilling();
+
+    // Mount all billable routes (ZeroClick + x402)
     mountPaywalledRoutes();
 
     // 405 for wrong-method requests on known paid routes (so an indexer

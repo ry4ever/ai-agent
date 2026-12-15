@@ -1,0 +1,328 @@
+import type { Request, Response, NextFunction, RequestHandler } from 'express';
+import type { ZodSchema } from 'zod';
+import type {
+  SellerClient,
+  SyncUsageItem,
+  ZeroClickContext,
+} from '@zeroclickai/sellers' with { 'resolution-mode': 'import' };
+import {
+  ZEROCLICK_DEFAULT_SIGNING_SECRET_KID,
+  ZEROCLICK_ROUTES,
+  type ZeroClickRouteKey,
+  type ZeroClickRouteSpec,
+} from '../config/zeroclick';
+import { validateBody } from './validate-body';
+import { logger } from './logger';
+
+/**
+ * Express request augmented with the raw body buffer (captured by express.json's
+ * `verify` callback before JSON parsing) and verified ZeroClick context.
+ */
+export interface ZeroClickRequest extends Request {
+  rawBody?: Buffer;
+  zeroClick?: ZeroClickContext;
+}
+
+type SellersModule = typeof import('@zeroclickai/sellers', {
+  with: { 'resolution-mode': 'import' },
+});
+
+let _sellersModulePromise: Promise<SellersModule> | null = null;
+let _sellerPromise: Promise<SellerClient | null> | null = null;
+
+function loadSellersModule(): Promise<SellersModule> {
+  if (!_sellersModulePromise) {
+    // @zeroclickai/sellers is ESM-only; native dynamic import works under
+    // Node16 module resolution even when this project compiles to CommonJS.
+    _sellersModulePromise = import('@zeroclickai/sellers');
+  }
+  return _sellersModulePromise;
+}
+
+/**
+ * Returns true if the required ZeroClick credentials are present in process.env.
+ */
+export function isZeroClickConfigured(): boolean {
+  const signingSecret = process.env.ZEROCLICK_SIGNING_SECRET?.trim();
+  const usageReadKey = process.env.ZEROCLICK_USAGE_READ_KEY?.trim();
+  const usageWriteKey = process.env.ZEROCLICK_USAGE_WRITE_KEY?.trim();
+  return Boolean(signingSecret && usageReadKey && usageWriteKey);
+}
+
+/**
+ * Returns true when an incoming request carries ZeroClick's signature header.
+ * ZeroClick strips inbound `zc-*` headers and signs every forwarded call
+ * (including unpaid probes and paid retries) with `zc-signature`.
+ */
+export function isZeroClickRequest(req: Request): boolean {
+  const sig = req.headers['zc-signature'];
+  if (typeof sig === 'string') return sig.trim().length > 0;
+  if (Array.isArray(sig)) return sig.some((v) => v.trim().length > 0);
+  return false;
+}
+
+/**
+ * Lazily initializes and caches the singleton ZeroClick SellerClient.
+ * Returns null if credentials are not configured in the environment.
+ */
+export async function getZeroClickSeller(): Promise<SellerClient | null> {
+  if (_sellerPromise) return _sellerPromise;
+
+  if (!isZeroClickConfigured()) {
+    return null;
+  }
+
+  _sellerPromise = (async () => {
+    const { createSeller } = await loadSellersModule();
+    const kid =
+      process.env.ZEROCLICK_SIGNING_SECRET_KID?.trim() ||
+      ZEROCLICK_DEFAULT_SIGNING_SECRET_KID;
+    const signingSecret = process.env.ZEROCLICK_SIGNING_SECRET!.trim();
+    const usageReadKey = process.env.ZEROCLICK_USAGE_READ_KEY!.trim();
+    const usageWriteKey = process.env.ZEROCLICK_USAGE_WRITE_KEY!.trim();
+    const apiBaseUrl = process.env.ZEROCLICK_API_BASE_URL?.trim();
+
+    const seller = createSeller({
+      signingSecrets: { [kid]: signingSecret },
+      usageReadKey,
+      usageWriteKey,
+      ...(apiBaseUrl ? { apiBaseUrl } : {}),
+      onAllowanceUnavailable: (err) => {
+        logger.warn('ZeroClick allowance API unavailable', {
+          code: err.code,
+          context: err.context,
+        });
+      },
+    });
+
+    logger.info('ZeroClick billing client initialized', { kid });
+    return seller;
+  })();
+
+  try {
+    return await _sellerPromise;
+  } catch (err) {
+    _sellerPromise = null;
+    throw err;
+  }
+}
+
+/**
+ * Warm up the ZeroClick seller client at server startup.
+ * Non-fatal when ZeroClick env vars are absent so x402-only dev/CI setups still boot.
+ */
+export async function initZeroClickBilling(): Promise<void> {
+  if (!isZeroClickConfigured()) {
+    logger.warn(
+      'ZeroClick billing credentials not fully set (ZEROCLICK_SIGNING_SECRET, ZEROCLICK_USAGE_READ_KEY, ZEROCLICK_USAGE_WRITE_KEY) — ZeroClick rail disabled'
+    );
+    return;
+  }
+  await getZeroClickSeller();
+}
+
+/**
+ * Resets the cached seller singleton. Intended for unit tests only.
+ */
+export function resetZeroClickSellerForTests(): void {
+  _sellerPromise = null;
+}
+
+/**
+ * Converts an Express Request into a Web-standard Request for `@zeroclickai/sellers`,
+ * preserving exact method, originalUrl (path + query), headers, and raw body bytes
+ * so HMAC-SHA256 verification matches the wire payload byte-for-byte.
+ */
+export function toWebRequest(req: ZeroClickRequest): globalThis.Request {
+  const protocol = req.protocol || 'http';
+  const host = req.get('host') || 'localhost';
+  const url = `${protocol}://${host}${req.originalUrl}`;
+
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (typeof value === 'string') {
+      headers.set(key, value);
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        headers.append(key, item);
+      }
+    }
+  }
+
+  const method = req.method.toUpperCase();
+  const hasBody = method !== 'GET' && method !== 'HEAD';
+
+  let body: RequestInit['body'];
+  if (hasBody) {
+    if (req.rawBody !== undefined) {
+      body = new Uint8Array(req.rawBody);
+    } else if (req.body !== undefined && req.body !== null) {
+      if (Buffer.isBuffer(req.body)) {
+        body = new Uint8Array(req.body);
+      } else if (typeof req.body === 'string') {
+        body = req.body;
+      } else if (typeof req.body === 'object' && Object.keys(req.body).length > 0) {
+        body = JSON.stringify(req.body);
+      }
+    }
+  }
+
+  return new globalThis.Request(url, { method, headers, body });
+}
+
+async function sendWebResponse(res: Response, webRes: globalThis.Response): Promise<void> {
+  res.status(webRes.status);
+  webRes.headers.forEach((value, key) => {
+    if (key.toLowerCase() === 'content-length') return;
+    res.setHeader(key, value);
+  });
+  const body = Buffer.from(await webRes.arrayBuffer());
+  res.send(body);
+}
+
+/**
+ * Hooks `res.writeHead` so that once the downstream route handler produces a
+ * successful 2xx response, the validated `zc-usage` header (built via
+ * `seller.withUsage`) is stamped onto the response before headers flush.
+ * Non-2xx responses (400 validation errors, 403 SSRF, 500/502/503 failures)
+ * are NOT stamped so buyers are never billed for unserved work.
+ */
+function attachSyncUsageHeader(
+  res: Response,
+  seller: SellerClient,
+  usage: ReadonlyArray<SyncUsageItem>
+): void {
+  const originalWriteHead = res.writeHead.bind(res);
+  let stamped = false;
+
+  res.writeHead = function (
+    this: Response,
+    statusCode: number,
+    ...args: unknown[]
+  ) {
+    if (!stamped && statusCode >= 200 && statusCode < 300 && !res.headersSent) {
+      stamped = true;
+      const responseWithUsage = seller.withUsage(
+        new globalThis.Response(null, { status: 200 }),
+        usage
+      );
+      const headerValue = responseWithUsage.headers.get('zc-usage');
+      if (headerValue) {
+        res.setHeader('zc-usage', headerValue);
+      }
+    }
+    return (originalWriteHead as (...a: unknown[]) => Response)(statusCode, ...args);
+  } as typeof res.writeHead;
+}
+
+export interface ZeroClickGuardOptions {
+  /** Optional injected seller client (for unit tests). */
+  seller?: SellerClient | null;
+}
+
+/**
+ * Creates an Express middleware that runs ZeroClick's billing guard before
+ * downstream work and synchronously reports actual usage via `zc-usage` on
+ * 2xx responses.
+ */
+export function createZeroClickGuard(
+  spec: ZeroClickRouteSpec,
+  options?: ZeroClickGuardOptions
+): RequestHandler {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    void (async () => {
+      const seller =
+        options && 'seller' in options
+          ? options.seller
+          : await getZeroClickSeller();
+
+      if (!seller) {
+        logger.error('ZeroClick request received but billing credentials are not configured', {
+          path: req.path,
+          serviceSlug: spec.serviceSlug,
+        });
+        res.status(503).json({ error: 'ZeroClick billing is not configured' });
+        return;
+      }
+
+      const webRequest = toWebRequest(req as ZeroClickRequest);
+      const decision = await seller.guard(webRequest, {
+        serviceSlug: spec.serviceSlug,
+        usage: [{ meterSlug: spec.meterSlug, quantity: spec.quantity }],
+      });
+
+      if (decision.action === 'deny') {
+        logger.info('ZeroClick guard denied request', {
+          path: req.path,
+          serviceSlug: spec.serviceSlug,
+          reason: decision.reason,
+          status: decision.response.status,
+        });
+        await sendWebResponse(res, decision.response);
+        return;
+      }
+
+      (req as ZeroClickRequest).zeroClick = decision.context;
+
+      attachSyncUsageHeader(res, seller, [
+        {
+          serviceSlug: spec.serviceSlug,
+          meterSlug: spec.meterSlug,
+          quantity: spec.quantity,
+        },
+      ]);
+
+      next();
+    })().catch((err: unknown) => {
+      logger.error('ZeroClick billing guard failed', {
+        path: req.path,
+        serviceSlug: spec.serviceSlug,
+        err: err instanceof Error ? err.message : String(err),
+      });
+      next(err);
+    });
+  };
+}
+
+/**
+ * Dual-rail billing middleware for a billable route:
+ * - Requests carrying `zc-signature` go through ZeroClick's billing guard first
+ *   (so invalid signatures return 401 and unpaid/pricing probes return 402
+ *   before body validation), then optional body validation, then the handler,
+ *   with `zc-usage` stamped only on 2xx responses.
+ * - Requests without `zc-signature` follow the existing x402 rail: optional
+ *   pre-paywall body validation first, then x402 paywall, then the handler.
+ */
+export function createBillingMiddleware(
+  routeKey: ZeroClickRouteKey,
+  x402Paywall: RequestHandler,
+  bodySchema?: ZodSchema,
+  options?: ZeroClickGuardOptions
+): RequestHandler {
+  const spec = ZEROCLICK_ROUTES[routeKey];
+  const zcGuard = createZeroClickGuard(spec, options);
+  const bodyValidator = bodySchema ? validateBody(bodySchema) : null;
+
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (isZeroClickRequest(req)) {
+      zcGuard(req, res, (guardErr?: unknown) => {
+        if (guardErr) return next(guardErr);
+        if (bodyValidator) {
+          return bodyValidator(req, res, next);
+        }
+        return next();
+      });
+      return;
+    }
+
+    if (bodyValidator) {
+      bodyValidator(req, res, (valErr?: unknown) => {
+        if (valErr) return next(valErr);
+        return x402Paywall(req, res, next);
+      });
+      return;
+    }
+
+    x402Paywall(req, res, next);
+  };
+}

@@ -58,6 +58,7 @@
     "@x402/express": "^2.7.0",
     "@x402/extensions": "^2.7.0",
     "@x402/fetch": "^2.17.0",
+    "@zeroclickai/sellers": "^0.13.0",
     "axios": "^1.7.0",
     "cheerio": "^1.0.0",
     "cors": "^2.8.5",
