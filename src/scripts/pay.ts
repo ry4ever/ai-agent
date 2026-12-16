@@ -66,6 +66,20 @@ const SERVICES: Record<string, ServiceDef> = {
     argName: 'url',
     description: 'URL to extract data from',
   },
+  'ticker-brief': {
+    method: 'GET',
+    path: (a: string) => `/api/v1/ticker-brief/${encodeURIComponent(a)}`,
+    price: '$0.02',
+    argName: 'ticker',
+    description: 'Stock/crypto ticker brief (e.g. NVDA, AAPL)',
+  },
+  prospect: {
+    method: 'POST',
+    path: () => '/api/v1/prospect',
+    price: '$0.05',
+    argName: 'email-or-domain',
+    description: 'B2B prospect dossier from email or domain',
+  },
   contract: {
     method: 'POST',
     path: () => '/api/v1/analyze/contract',
@@ -103,6 +117,8 @@ function showHelp(): void {
     enrich    <email>      Email enrichment ($0.008)   e.g: john@stripe.com
     news      <query>      News summary ($0.003)       e.g: "AI agents"
     extract   <url>        Data extraction ($0.004)    e.g: https://example.com
+    ticker-brief <ticker>  Composite ticker brief ($0.02) e.g: NVDA
+    prospect <email|domain> B2B prospect dossier ($0.05)  e.g: jane@stripe.com
     contract  [text|--file|--url]  Contract analysis ($0.10)
     code      [code|--file]        Code review ($0.05)
     research  <question>    Research brief ($0.15)
@@ -264,6 +280,9 @@ async function main(): Promise<void> {
       if (file) body.filename = file;
     } else if (serviceName === 'extract') {
       body.url = argValue;
+    } else if (serviceName === 'prospect') {
+      if (argValue.includes('@')) body.email = argValue;
+      else body.domain = argValue;
     }
 
     await makeCall('POST', svc.path(''), body);

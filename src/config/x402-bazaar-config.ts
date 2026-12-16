@@ -27,6 +27,7 @@ interface DiscoveryRouteConfig {
     resource: string;
     params?: Record<string, string>;
     body?: Record<string, string>;
+    schema?: Record<string, unknown>;
   };
   output: {
     example: Record<string, unknown>;
@@ -53,6 +54,7 @@ function buildRouteConfig(config: DiscoveryRouteConfig): RouteConfig {
           ...(config.input.params ?? {}),
           ...(config.input.body ?? {}),
         },
+        ...(config.input.schema ? { inputSchema: config.input.schema } : {}),
         ...(isBody ? { bodyType: 'json' as const } : {}),
         output: {
           example: config.output.example,
@@ -181,8 +183,14 @@ export const routeConfigs: Record<string, RouteConfig> = {
       method: 'POST',
       resource: '/api/v1/extract',
       body: {
-        url: 'URL to extract data from (provide url OR html, not both)',
-        html: 'Raw HTML string to parse (provide url OR html, not both)',
+        url: 'https://example.com',
+      },
+      schema: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: 'URL to extract structured data from (provide url or html)' },
+          html: { type: 'string', description: 'Raw HTML string to parse, max 500,000 chars (provide url or html)' },
+        },
       },
     },
     output: {
@@ -232,11 +240,19 @@ export const routeConfigs: Record<string, RouteConfig> = {
       method: 'POST',
       resource: '/api/v1/prospect',
       body: {
-        email: 'Prospect email address (provide email and/or domain)',
-        domain: 'Company domain, e.g. stripe.com (optional if business email is provided)',
-        name: 'Optional prospect name hint',
-        role: 'Optional prospect job title hint',
-        goal: 'Optional outreach goal or product pitch context',
+        email: 'jane@stripe.com',
+        domain: 'stripe.com',
+        goal: 'Introduce automated API billing for AI agents',
+      },
+      schema: {
+        type: 'object',
+        properties: {
+          email: { type: 'string', description: 'Prospect email address (provide email and/or domain)' },
+          domain: { type: 'string', description: 'Company domain, e.g. stripe.com (optional if business email is provided)' },
+          name: { type: 'string', description: 'Optional prospect name hint' },
+          role: { type: 'string', description: 'Optional prospect job title hint' },
+          goal: { type: 'string', description: 'Optional outreach goal or product pitch context' },
+        },
       },
     },
     output: {
@@ -267,8 +283,15 @@ export const routeConfigs: Record<string, RouteConfig> = {
       method: 'POST',
       resource: '/api/v1/analyze/contract',
       body: {
-        text: 'Contract text content (provide text OR url)',
-        url: 'URL to a text or PDF contract (provide text OR url)',
+        text: 'Mutual NDA between Acme Corp and Beta LLC effective Jan 1, 2026...',
+      },
+      schema: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: 'Raw contract text content, max 200,000 chars (provide text or url)' },
+          url: { type: 'string', description: 'URL to a text or PDF contract (provide text or url)' },
+          filename: { type: 'string', description: 'Optional contract filename hint' },
+        },
       },
     },
     output: {
@@ -291,9 +314,18 @@ export const routeConfigs: Record<string, RouteConfig> = {
       method: 'POST',
       resource: '/api/v1/review/code',
       body: {
-        code: 'Code string to review',
-        language: 'Programming language (auto-detected if omitted)',
-        context: 'Optional context about what the code does',
+        code: 'export function add(a: number, b: number) { return a + b; }',
+        language: 'typescript',
+      },
+      schema: {
+        type: 'object',
+        properties: {
+          code: { type: 'string', description: 'Source code or diff string to review (max 100,000 chars)' },
+          language: { type: 'string', description: 'Programming language (auto-detected if omitted)' },
+          filename: { type: 'string', description: 'Optional filename hint' },
+          context: { type: 'string', description: 'Optional context about what the code does (max 1,000 chars)' },
+        },
+        required: ['code'],
       },
     },
     output: {
@@ -322,8 +354,20 @@ export const routeConfigs: Record<string, RouteConfig> = {
       method: 'POST',
       resource: '/api/v1/research',
       body: {
-        question: 'Research question or topic',
-        depth: "'quick' (3-5 sources) or 'deep' (10+ sources). Default: 'standard'",
+        question: 'Current state of quantum computing commercialization?',
+        depth: 'standard',
+      },
+      schema: {
+        type: 'object',
+        properties: {
+          question: { type: 'string', description: 'Research question or topic (10-500 chars)' },
+          depth: {
+            type: 'string',
+            enum: ['quick', 'standard', 'deep'],
+            description: "'quick' (3-5 sources), 'standard' (default), or 'deep' (10+ sources)",
+          },
+        },
+        required: ['question'],
       },
     },
     output: {

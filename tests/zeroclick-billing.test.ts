@@ -5,11 +5,18 @@ import express from 'express';
 import { z } from 'zod';
 import {
   createBillingMiddleware,
+  hasX402PaymentHeader,
   isZeroClickRequest,
   type ZeroClickRequest,
 } from '../src/middleware/zeroclick-billing';
 import { ZEROCLICK_ROUTES } from '../src/config/zeroclick';
 import { SERVICE_DEFINITIONS } from '../src/config/services';
+import { routeConfigs } from '../src/config/x402-bazaar-config';
+import {
+  bazaarResourceServerExtension,
+  validateDiscoveryExtension,
+  validateDiscoveryExtensionSpec,
+} from '@x402/extensions/bazaar';
 
 const TEST_KID = 'hsec_test_kid_123';
 const TEST_SECRET = 'zcsec_test_signing_secret_for_unit_tests';
@@ -87,6 +94,33 @@ describe('ZeroClick route configuration', () => {
     expect(isZeroClickRequest({ headers: { 'zc-signature': 't=1,kid=k,v1=abc' } } as unknown as express.Request)).toBe(true);
     expect(isZeroClickRequest({ headers: { 'zc-signature': '' } } as unknown as express.Request)).toBe(false);
     expect(isZeroClickRequest({ headers: {} } as unknown as express.Request)).toBe(false);
+  });
+
+  it('detects x402 payment headers (payment-signature and x-payment)', () => {
+    expect(hasX402PaymentHeader({ headers: { 'payment-signature': 'eyJ4NDAyVmVyc2lvbiI6Mn0=' } } as unknown as express.Request)).toBe(true);
+    expect(hasX402PaymentHeader({ headers: { 'x-payment': 'eyJ4NDAyVmVyc2lvbiI6MX0=' } } as unknown as express.Request)).toBe(true);
+    expect(hasX402PaymentHeader({ headers: { 'payment-signature': '   ' } } as unknown as express.Request)).toBe(false);
+    expect(hasX402PaymentHeader({ headers: {} } as unknown as express.Request)).toBe(false);
+  });
+
+  it('produces valid x402 Bazaar discovery extensions for every configured route', () => {
+    for (const [key, config] of Object.entries(routeConfigs)) {
+      const [method, path] = key.split(' ');
+      const rawExt = config.extensions?.bazaar;
+      expect(rawExt, `Missing bazaar extension for ${key}`).toBeDefined();
+      const enriched = bazaarResourceServerExtension.enrichDeclaration!(rawExt, {
+        method,
+        routePattern: path,
+        adapter: { getPath: () => path.replace(/:[^/]+/g, 'sample') },
+      } as never);
+      expect(validateDiscoveryExtension(enriched as never), `Schema validation failed for ${key}`).toEqual({ valid: true });
+      expect(validateDiscoveryExtensionSpec(enriched as never), `Spec validation failed for ${key}`).toEqual({ valid: true });
+      if (method === 'POST') {
+        const bodySchema = (enriched as { schema?: { properties?: { input?: { properties?: { body?: { type?: string; properties?: Record<string, unknown> } } } } } }).schema?.properties?.input?.properties?.body;
+        expect(bodySchema?.type, `POST ${path} missing body schema type: object`).toBe('object');
+        expect(Object.keys(bodySchema?.properties ?? {}).length, `POST ${path} missing body schema properties`).toBeGreaterThan(0);
+      }
+    }
   });
 });
 
@@ -361,10 +395,17 @@ describe('ZeroClick + x402 dual-rail billing middleware', () => {
     expect(res502.headers.get('zc-usage')).toBeNull();
   });
 
-  it('routes non-ZeroClick requests through validateBody then x402 paywall (coexistence)', async () => {
+  it('returns 402 on unpaid x402 POST probes (even with empty body) and validates paid x402 bodies before paywall', async () => {
     const { seller, mockFetch } = await buildTestSeller({ allowed: true, reason: null });
-    const x402Spy = vi.fn((_req, res) => {
-      res.status(402).json({ error: 'x402_payment_required' });
+    const x402Spy = vi.fn((req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (!hasX402PaymentHeader(req)) {
+        res.status(402).json({ error: 'x402_payment_required' });
+        return;
+      }
+      next();
+    });
+    const handlerSpy = vi.fn((req: express.Request, res: express.Response) => {
+      res.json({ ok: true, question: req.body.question });
     });
     const BodySchema = z.object({ question: z.string().min(5) });
 
@@ -372,30 +413,63 @@ describe('ZeroClick + x402 dual-rail billing middleware', () => {
     app.post(
       '/api/v1/research',
       createBillingMiddleware('POST /api/v1/research', x402Spy, BodySchema, { seller }),
-      (_req, res) => res.json({ ok: true })
+      handlerSpy
     );
 
     const { server, baseUrl } = await startServer(app);
     servers.push(server);
 
-    // Invalid body without zc-signature short-circuits at 400 before x402
-    const badRes = await fetch(`${baseUrl}/api/v1/research`, {
+    // 1. Unpaid probe with empty body (as sent by CDP Bazaar crawler / /v2/x402/validate)
+    //    must reach x402 paywall and return 402, NOT 400.
+    const emptyProbeRes = await fetch(`${baseUrl}/api/v1/research`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(emptyProbeRes.status).toBe(402);
+    expect(await emptyProbeRes.json()).toEqual({ error: 'x402_payment_required' });
+    expect(x402Spy).toHaveBeenCalledTimes(1);
+    expect(handlerSpy).not.toHaveBeenCalled();
+
+    // 2. Paid request (with payment-signature) and invalid body short-circuits at 400
+    //    BEFORE x402 paywall so no facilitator verify/settle round-trip happens.
+    const badPaidRes = await fetch(`${baseUrl}/api/v1/research`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'payment-signature': 'eyJ4NDAyVmVyc2lvbiI6Mn0=',
+      },
       body: JSON.stringify({ question: 'no' }),
     });
-    expect(badRes.status).toBe(400);
-    expect(x402Spy).not.toHaveBeenCalled();
+    expect(badPaidRes.status).toBe(400);
+    expect(x402Spy).toHaveBeenCalledTimes(1); // still 1 — paywall not invoked
+    expect(handlerSpy).not.toHaveBeenCalled();
 
-    // Valid body without zc-signature hits x402 paywall
-    const x402Res = await fetch(`${baseUrl}/api/v1/research`, {
+    // 3. Paid request (v1 x-payment header) with invalid body also short-circuits at 400
+    const badV1PaidRes = await fetch(`${baseUrl}/api/v1/research`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question: 'Valid research question' }),
+      headers: {
+        'content-type': 'application/json',
+        'x-payment': 'eyJ4NDAyVmVyc2lvbiI6MX0=',
+      },
+      body: JSON.stringify({ question: 'no' }),
     });
-    expect(x402Res.status).toBe(402);
-    expect(await x402Res.json()).toEqual({ error: 'x402_payment_required' });
-    expect(x402Spy).toHaveBeenCalledOnce();
+    expect(badV1PaidRes.status).toBe(400);
+    expect(x402Spy).toHaveBeenCalledTimes(1);
+
+    // 4. Paid request with valid body passes validation, hits x402 paywall, and runs handler
+    const goodPaidRes = await fetch(`${baseUrl}/api/v1/research`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'payment-signature': 'eyJ4NDAyVmVyc2lvbiI6Mn0=',
+      },
+      body: JSON.stringify({ question: 'Valid research question', extra: 'stripped' }),
+    });
+    expect(goodPaidRes.status).toBe(200);
+    expect(await goodPaidRes.json()).toEqual({ ok: true, question: 'Valid research question' });
+    expect(x402Spy).toHaveBeenCalledTimes(2);
+    expect(handlerSpy).toHaveBeenCalledOnce();
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

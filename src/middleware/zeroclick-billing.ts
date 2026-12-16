@@ -65,6 +65,19 @@ export function isZeroClickRequest(req: Request): boolean {
 }
 
 /**
+ * Returns true when an incoming request carries an x402 payment header
+ * (`payment-signature` for x402 v2, `x-payment` for x402 v1).
+ */
+export function hasX402PaymentHeader(req: Request): boolean {
+  for (const name of ['payment-signature', 'x-payment'] as const) {
+    const val = req.headers[name];
+    if (typeof val === 'string' && val.trim().length > 0) return true;
+    if (Array.isArray(val) && val.some((v) => v.trim().length > 0)) return true;
+  }
+  return false;
+}
+
+/**
  * Lazily initializes and caches the singleton ZeroClick SellerClient.
  * Returns null if credentials are not configured in the environment.
  */
@@ -398,8 +411,13 @@ export function createZeroClickGuard(
  *   (so invalid signatures return 401 and unpaid/pricing probes return 402
  *   before body validation), then optional body validation, then the handler,
  *   with `zc-usage` stamped only on 2xx responses.
- * - Requests without `zc-signature` follow the existing x402 rail: optional
- *   pre-paywall body validation first, then x402 paywall, then the handler.
+ * - Unpaid x402 requests (no `payment-signature` / `x-payment` header) hit the
+ *   x402 paywall first so CDP Bazaar crawlers, `/v2/x402/validate`, and client
+ *   discovery probes sending empty POST bodies receive HTTP 402 with
+ *   `PAYMENT-REQUIRED` metadata instead of 400.
+ * - Paid x402 requests (carrying `payment-signature` or `x-payment`) run
+ *   optional body validation before the x402 paywall so malformed bodies return
+ *   400 immediately without triggering a facilitator verify/settle round-trip.
  */
 export function createBillingMiddleware(
   routeKey: ZeroClickRouteKey,
@@ -423,7 +441,7 @@ export function createBillingMiddleware(
       return;
     }
 
-    if (bodyValidator) {
+    if (bodyValidator && hasX402PaymentHeader(req)) {
       bodyValidator(req, res, (valErr?: unknown) => {
         if (valErr) return next(valErr);
         return x402Paywall(req, res, next);
@@ -431,6 +449,12 @@ export function createBillingMiddleware(
       return;
     }
 
-    x402Paywall(req, res, next);
+    x402Paywall(req, res, (paywallErr?: unknown) => {
+      if (paywallErr) return next(paywallErr);
+      if (bodyValidator) {
+        return bodyValidator(req, res, next);
+      }
+      return next();
+    });
   };
 }

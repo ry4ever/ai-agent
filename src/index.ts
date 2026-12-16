@@ -157,10 +157,11 @@ function mountPaywalledRoutes(): void {
     createBillingMiddleware('GET /api/v1/news/summary', paywall),
     newsHandler
   );
-  // POST routes: x402 requests validate body before the paywall (avoiding a
-  // facilitator round-trip on 400); ZeroClick requests run the billing guard
-  // first so probes/denials return 401/402, then validate body and never stamp
-  // zc-usage on 400s.
+  // POST routes: unpaid x402 probes (no payment-signature / x-payment header)
+  // hit the paywall first so CDP Bazaar crawlers get 402; paid x402 requests
+  // validate body before the paywall (avoiding a facilitator round-trip on 400);
+  // ZeroClick requests run the billing guard first so probes/denials return
+  // 401/402, then validate body and never stamp zc-usage on 400s.
   app.post(
     '/api/v1/extract',
     createBillingMiddleware('POST /api/v1/extract', paywall, ExtractRequestSchema),
