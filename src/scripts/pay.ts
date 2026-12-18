@@ -135,8 +135,12 @@ function showHelp(): void {
   Options:
     --key <hex>      Wallet private key (or set MCP_PRIVATE_KEY env)
     --file <path>    Read argument from file (for contract/code)
-    --url <url>      URL argument (for contract)
+    --url <url>      URL argument (for contract/competitor focusUrl)
     --depth <mode>   Research depth: quick|standard|deep
+    --language <l>   Code language hint (for code review)
+    --context <txt>  Code review intent context
+    --goal <txt>     Outreach pitch context (for prospect)
+    --product <txt>  Your product positioning (for competitor)
 
   Environment:
     MCP_PRIVATE_KEY   Wallet private key (0x...)
@@ -196,7 +200,11 @@ async function makeCall(
       }
     : {};
 
+  const startMs = Date.now();
   const res = await fetchFn(url, init);
+  const elapsedMs = Date.now() - startMs;
+  const serverTiming = res.headers.get('x-response-time-ms');
+  console.error(`Status: HTTP ${res.status} (${elapsedMs}ms${serverTiming ? `, server ${serverTiming}ms` : ''})`);
 
   if (res.status === 402) {
     console.error('Payment required. Response headers:');
@@ -286,14 +294,22 @@ async function main(): Promise<void> {
       body.code = argValue;
       const file = readFlag(args, '--file');
       if (file) body.filename = file;
+      const lang = readFlag(args, '--language');
+      if (lang) body.language = lang;
+      const ctx = readFlag(args, '--context');
+      if (ctx) body.context = ctx;
     } else if (serviceName === 'extract') {
       body.url = argValue;
     } else if (serviceName === 'prospect') {
       if (argValue.includes('@')) body.email = argValue;
       else body.domain = argValue;
+      const goal = readFlag(args, '--goal');
+      if (goal) body.goal = goal;
     } else if (serviceName === 'competitor') {
       body.domain = argValue;
       if (urlArg) body.focusUrl = urlArg;
+      const product = readFlag(args, '--product');
+      if (product) body.yourProduct = product;
     }
 
     await makeCall('POST', svc.path(''), body);

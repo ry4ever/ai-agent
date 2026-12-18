@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Request, Response } from 'express';
 import { MCP_TOOLS } from '../src/mcp/tools';
 import { buildLlmsTxt } from '../src/discovery/llms';
+import { landingHandler } from '../src/discovery/landing';
+import { routeConfigs } from '../src/config/x402-bazaar-config';
 import { sentimentHandler } from '../src/services/data-api/sentiment';
 import { companyHandler } from '../src/services/data-api/company';
 import { clearMemoryCache } from '../src/utils/cache';
@@ -56,6 +58,40 @@ describe('High-AOV composite discovery steering', () => {
     expect(tickerBriefIdx).toBeLessThan(sentimentIdx);
     expect(prospectIdx).toBeLessThan(sentimentIdx);
     expect(competitorIdx).toBeLessThan(sentimentIdx);
+  });
+
+  it('aligns x402 Bazaar output examples with actual sub-agent handler JSON schemas', () => {
+    const getExample = (key: string) =>
+      (routeConfigs[key].extensions?.bazaar as { info?: { output?: { example?: Record<string, unknown> } } })
+        ?.info?.output?.example;
+
+    expect(Object.keys(getExample('POST /api/v1/analyze/contract') ?? {})).toEqual(
+      expect.arrayContaining(['summary', 'keyTerms', 'risks', 'redFlags', 'overallRiskScore', 'analyzedAt'])
+    );
+    expect(Object.keys(getExample('POST /api/v1/review/code') ?? {})).toEqual(
+      expect.arrayContaining(['summary', 'vulnerabilities', 'codeSmells', 'suggestions', 'overallScore', 'reviewedAt'])
+    );
+    expect(Object.keys(getExample('POST /api/v1/research') ?? {})).toEqual(
+      expect.arrayContaining(['question', 'summary', 'keyFindings', 'sections', 'citations', 'confidence', 'generatedAt'])
+    );
+    expect(Object.keys(getExample('POST /api/v1/competitor') ?? {})).toEqual(
+      expect.arrayContaining(['domain', 'company', 'extractedPage', 'recentNews', 'dossier', 'generatedAt'])
+    );
+  });
+
+  it('renders concrete use-case templates on the landing page', () => {
+    let html = '';
+    const res = {
+      setHeader: vi.fn(),
+      vary: vi.fn(),
+      send: vi.fn((body: string) => { html = body; }),
+    } as unknown as Response;
+
+    landingHandler({} as Request, res);
+    expect(html).toContain('CI PR Security Code Review');
+    expect(html).toContain('Sales Lead &amp; Competitor Battlecard');
+    expect(html).toContain('Pre-Sign Contract Risk Audit');
+    expect(html).toContain('Market &amp; Deep Research Briefings');
   });
 });
 

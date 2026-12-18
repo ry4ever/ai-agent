@@ -277,19 +277,19 @@ export const routeConfigs: Record<string, RouteConfig> = {
   'POST /api/v1/competitor': buildRouteConfig({
     pricingKey: 'COMPETITOR',
     description:
-      'AiScale Competitor Intelligence Dossier: Complete competitive battlecard for any company domain — combines company enrichment, pricing/product page extraction, recent news, SWOT analysis, positioning, and win talking points.',
+      'AiScale Competitor Intelligence Dossier: One-call competitive battlecard for any company domain — combines company enrichment, live pricing/product page extraction, recent news, SWOT analysis, positioning, pricing signals, threat level, and head-to-head win talking points.',
     input: {
       method: 'POST',
       resource: '/api/v1/competitor',
       body: {
         domain: 'stripe.com',
         focusUrl: 'https://stripe.com/pricing',
-        yourProduct: 'Usage-based x402 API billing for autonomous AI agents',
+        yourProduct: 'Usage-based x402 USDC micropayment APIs for autonomous AI agents',
       },
       schema: {
         type: 'object',
         properties: {
-          domain: { type: 'string', description: 'Competitor website domain without scheme, e.g. stripe.com' },
+          domain: { type: 'string', description: 'Competitor website domain without scheme, e.g. stripe.com, linear.app' },
           focusUrl: { type: 'string', description: 'Optional specific page URL (e.g. pricing or product page) to extract; defaults to https://<domain>/pricing with homepage fallback' },
           yourProduct: { type: 'string', description: 'Optional brief description of your own product for tailored battlecard positioning (max 400 chars)' },
         },
@@ -301,7 +301,7 @@ export const routeConfigs: Record<string, RouteConfig> = {
         domain: 'stripe.com',
         company: { domain: 'stripe.com', name: 'Stripe', industry: 'Financial Technology', techStack: ['React', 'Ruby', 'Go'] },
         extractedPage: { url: 'https://stripe.com/pricing', title: 'Stripe Pricing', entities: [], facts: ['2.9% + 30¢ per successful card charge'], tables: [], wordCount: 940 },
-        recentNews: [{ title: 'Stripe expands global billing', source: 'Reuters', summary: '...' }],
+        recentNews: [{ title: 'Stripe expands global billing', source: 'Reuters', summary: '...', url: 'https://...', publishedAt: '2026-12-18T00:00:00Z', relevance: 1 }],
         dossier: {
           executiveSummary: 'Stripe leads developer-first payment infrastructure with transparent card pricing...',
           positioning: 'Enterprise-grade programmable financial infrastructure',
@@ -323,30 +323,31 @@ export const routeConfigs: Record<string, RouteConfig> = {
   'POST /api/v1/analyze/contract': buildRouteConfig({
     pricingKey: 'CONTRACT_ANALYZER',
     description:
-      'AiScale Contract Analyzer: Analyzes legal contracts/documents. Returns risk analysis, key terms, obligations, deadlines, red flags, and plain-English summary.',
+      'AiScale Contract Risk Analyzer: Clause-level legal audit for NDAs, MSAs, SaaS agreements, DPAs, or SOWs (raw text or PDF URL). Returns plain-English summary, extracted keyTerms, severity-ranked risks with clause quotes, redFlags, and overallRiskScore (1–10).',
     input: {
       method: 'POST',
       resource: '/api/v1/analyze/contract',
       body: {
-        text: 'Mutual NDA between Acme Corp and Beta LLC effective Jan 1, 2026...',
+        text: 'Mutual NDA between Acme Corp and Beta LLC effective Jan 1, 2026. Section 7.1: Agreement auto-renews annually unless cancelled 90 days prior. Section 9.2: Receiving Party assumes unlimited liability for any breach.',
+        filename: 'mutual-nda-acme-2026.txt',
       },
       schema: {
         type: 'object',
         properties: {
           text: { type: 'string', description: 'Raw contract text content, max 200,000 chars (provide text or url)' },
-          url: { type: 'string', description: 'URL to a text or PDF contract (provide text or url)' },
-          filename: { type: 'string', description: 'Optional contract filename hint' },
+          url: { type: 'string', description: 'Public URL to a text or PDF contract (provide text or url)' },
+          filename: { type: 'string', description: 'Optional original filename hint (e.g. vendor-msa.pdf)' },
         },
       },
     },
     output: {
       example: {
-        summary: 'This is a 2-year SaaS agreement with...',
-        keyTerms: [{ term: 'Auto-renewal', section: '7.1', detail: 'Renews annually unless...' }],
-        risks: [{ severity: 'high', issue: 'Unlimited liability clause in Section 9.2' }],
-        obligations: [{ party: 'client', action: 'Payment within 30 days', deadline: 'monthly' }],
-        redFlags: ['Non-compete clause extends 3 years post-termination'],
-        confidenceScore: 0.89,
+        summary: 'Standard mutual NDA with an aggressive 90-day auto-renewal notice window and an uncapped liability clause.',
+        keyTerms: [{ term: 'Auto-renewal', value: 'Renews annually unless cancelled 90 days prior', page: 1 }],
+        risks: [{ severity: 'high', description: 'Unlimited liability exposes Receiving Party to uncapped damages', clause: 'Section 9.2: Receiving Party assumes unlimited liability' }],
+        redFlags: ['Uncapped liability clause with no carve-out for consequential damages'],
+        overallRiskScore: 7,
+        analyzedAt: '2026-12-18T12:00:00Z',
       },
     },
   }),
@@ -354,20 +355,22 @@ export const routeConfigs: Record<string, RouteConfig> = {
   'POST /api/v1/review/code': buildRouteConfig({
     pricingKey: 'CODE_REVIEWER',
     description:
-      'AiScale Code Reviewer: Reviews code for security vulnerabilities, bugs, code smells, and optimizations. Supports Python, JS, TS, Go, Rust, Solidity.',
+      'AiScale Code Security & Quality Reviewer: Automated OWASP Top 10 security audit and code review for PR diffs, files, or snippets (TypeScript, JavaScript, Python, Go, Rust, Solidity). Returns summary, line-referenced vulnerabilities, codeSmells with fixes, suggestions, and overallScore (1–10).',
     input: {
       method: 'POST',
       resource: '/api/v1/review/code',
       body: {
-        code: 'export function add(a: number, b: number) { return a + b; }',
+        code: 'export async function getUser(db: any, id: string) { return db.query(`SELECT * FROM users WHERE id = ${id}`); }',
         language: 'typescript',
+        filename: 'src/users/repo.ts',
+        context: 'Express API user lookup handler exposed to authenticated clients',
       },
       schema: {
         type: 'object',
         properties: {
-          code: { type: 'string', description: 'Source code or diff string to review (max 100,000 chars)' },
-          language: { type: 'string', description: 'Programming language (auto-detected if omitted)' },
-          filename: { type: 'string', description: 'Optional filename hint' },
+          code: { type: 'string', description: 'Source code or PR diff string to review (max 100,000 chars)' },
+          language: { type: 'string', description: 'Programming language (auto-detected from filename if omitted)' },
+          filename: { type: 'string', description: 'Optional filename hint (e.g. src/auth/login.ts)' },
           context: { type: 'string', description: 'Optional context about what the code does (max 1,000 chars)' },
         },
         required: ['code'],
@@ -375,18 +378,25 @@ export const routeConfigs: Record<string, RouteConfig> = {
     },
     output: {
       example: {
-        language: 'python',
-        issues: [
+        summary: 'Critical SQL injection vulnerability via unparameterized template interpolation in user lookup.',
+        vulnerabilities: [
           {
             severity: 'critical',
-            type: 'security',
-            line: 42,
-            message: 'SQL injection vulnerability',
-            suggestion: 'Use parameterized queries',
+            type: 'SQL Injection',
+            description: 'User-controlled `id` is interpolated directly into the SQL string instead of using bound parameters.',
+            line: 1,
           },
         ],
-        metrics: { complexity: 'moderate', maintainability: 72, testability: 'low' },
-        overallRisk: 'medium',
+        codeSmells: [
+          {
+            type: 'Weak Typing',
+            description: 'Database client parameter is typed as `any`.',
+            suggestion: 'Type `db` with your query pool interface (e.g. `Pool`).',
+          },
+        ],
+        suggestions: ['Replace string interpolation with parameterized query: db.query("SELECT * FROM users WHERE id = $1", [id])'],
+        overallScore: 3,
+        reviewedAt: '2026-12-18T12:00:00Z',
       },
     },
   }),
@@ -394,22 +404,22 @@ export const routeConfigs: Record<string, RouteConfig> = {
   'POST /api/v1/research': buildRouteConfig({
     pricingKey: 'RESEARCH_SYNTH',
     description:
-      'AiScale Research Synthesizer: Deep research on any topic. Searches multiple sources and returns structured brief with findings, evidence, citations, and confidence scores.',
+      'AiScale Multi-Source Research Synthesizer: Gathers live web/news sources and generates a structured research brief for any question (quick, standard, or deep depth). Returns summary, keyFindings, thematic sections, citations with relevance scores, and confidence (0–1).',
     input: {
       method: 'POST',
       resource: '/api/v1/research',
       body: {
-        question: 'Current state of quantum computing commercialization?',
+        question: 'What is the current enterprise adoption of x402 micropayments on Base L2?',
         depth: 'standard',
       },
       schema: {
         type: 'object',
         properties: {
-          question: { type: 'string', description: 'Research question or topic (10-500 chars)' },
+          question: { type: 'string', description: 'Natural-language research question (10–500 chars)' },
           depth: {
             type: 'string',
             enum: ['quick', 'standard', 'deep'],
-            description: "'quick' (3-5 sources), 'standard' (default), or 'deep' (10+ sources)",
+            description: "'quick' (fast 5-source brief), 'standard' (balanced multi-section report, default), or 'deep' (10+ sources)",
           },
         },
         required: ['question'],
@@ -417,20 +427,23 @@ export const routeConfigs: Record<string, RouteConfig> = {
     },
     output: {
       example: {
-        question: 'Current state of quantum computing commercialization?',
-        summary: 'Quantum computing is transitioning from...',
-        findings: [
+        question: 'What is the current enterprise adoption of x402 micropayments on Base L2?',
+        summary: 'x402 adoption is accelerating across AI agent tool marketplaces and API gateways on Base...',
+        keyFindings: [
+          'HTTP 402 + EIP-3009 USDC authorizations eliminate API key provisioning for autonomous agents',
+          'Base L2 sub-cent gas costs make $0.002–$0.15 per-request pricing commercially viable',
+        ],
+        sections: [
           {
-            claim: 'IBM plans 100,000-qubit systems by 2033',
-            evidence: 'IBM Quantum roadmap...',
-            confidence: 0.92,
-            sources: ['https://...'],
+            title: 'Protocol & Ecosystem Momentum',
+            content: 'Facilitators and MCP wrappers allow existing LLM clients to pay per API request...',
           },
         ],
-        conflictingInfo: [],
-        followUpQuestions: ['What are the leading error correction approaches?'],
-        sourcesConsulted: 7,
-        timestamp: '2026-03-20T12:00:00Z',
+        citations: [
+          { title: 'x402 Protocol Overview', url: 'https://x402.org', relevance: 0.94 },
+        ],
+        confidence: 0.86,
+        generatedAt: '2026-12-18T12:00:00Z',
       },
     },
   }),

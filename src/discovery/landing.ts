@@ -248,6 +248,24 @@ export function landingHandler(_req: Request, res: Response): void {
     .code-block .dim { color: var(--muted); }
     .code-block .hi  { color: var(--accent); }
 
+    /* ── Use-case template cards ── */
+    .templates { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1.25rem; }
+    .template-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 1.35rem;
+      display: flex; flex-direction: column; gap: .6rem;
+    }
+    .template-meta { display: flex; justify-content: space-between; align-items: center; font-size: .78rem; }
+    .template-card h3 { font-size: 1rem; font-weight: 600; }
+    .template-card p { font-size: .85rem; color: var(--muted); }
+    .template-cmd {
+      margin-top: auto;
+      background: rgba(9,9,11,.7); border: 1px solid var(--border);
+      border-radius: 8px; padding: .65rem .75rem;
+      font-family: var(--font-mono); font-size: .75rem; color: #a3e635;
+      overflow-x: auto; white-space: pre;
+    }
+
     /* ── CTA ── */
     .cta-banner {
       background: linear-gradient(135deg, rgba(96,165,250,.08), rgba(167,139,250,.08));
@@ -285,6 +303,7 @@ ${ZEROCLICK_AGENT_CALLOUT}
     <span class="logo">Ai<span>Scale</span> Agent Services</span>
     <div>
       <a href="#pricing">Pricing</a>
+      <a href="#use-cases">Use Cases</a>
       <a href="#get-usdc">Get Started</a>
       <a href="#how-to-use">Docs</a>
       <a href="${BAZAAR_DISCOVERY_URL}" target="_blank" rel="noopener">Bazaar ↗</a>
@@ -405,6 +424,46 @@ ${ZEROCLICK_AGENT_CALLOUT}
     </div>
   </section>
 
+  <!-- ── USE-CASE TEMPLATES ── -->
+  <section id="use-cases">
+    <div class="section-label">Use-case templates</div>
+    <h2>Production workflows ready to wire in</h2>
+    <p class="section-sub">High-value multi-step automations powered by a single paid API call — zero accounts or monthly minimums.</p>
+    <div class="templates">
+      <div class="template-card">
+        <div class="template-meta"><span class="badge" style="background:#6366f1">CI / PR</span><span class="price">$0.05 <span class="currency">USDC</span></span></div>
+        <h3>CI PR Security Code Review</h3>
+        <p>Run automated OWASP Top 10 security &amp; quality audits on pull-request diffs in GitHub Actions before merge.</p>
+        <div class="template-cmd">aiscale-pay code \
+  --file ./src/auth.ts \
+  --context "Express auth handler"</div>
+      </div>
+      <div class="template-card">
+        <div class="template-meta"><span class="badge" style="background:#10b981">SALES</span><span class="price">$0.05–$0.10 <span class="currency">USDC</span></span></div>
+        <h3>Sales Lead &amp; Competitor Battlecard</h3>
+        <p>Qualify B2B leads with contact + company + news dossiers, or tear down a rival's live pricing page &amp; SWOT.</p>
+        <div class="template-cmd">aiscale-pay prospect jane@stripe.com
+aiscale-pay competitor linear.app \
+  --product "AI issue tracker"</div>
+      </div>
+      <div class="template-card">
+        <div class="template-meta"><span class="badge" style="background:#f59e0b">LEGAL</span><span class="price">$0.10 <span class="currency">USDC</span></span></div>
+        <h3>Pre-Sign Contract Risk Audit</h3>
+        <p>Flag uncapped liability, auto-renewal traps, and missing protections across NDAs, MSAs, and vendor PDFs.</p>
+        <div class="template-cmd">aiscale-pay contract \
+  --url https://example.com/msa.pdf</div>
+      </div>
+      <div class="template-card">
+        <div class="template-meta"><span class="badge" style="background:#a78bfa">INTEL</span><span class="price">$0.02–$0.15 <span class="currency">USDC</span></span></div>
+        <h3>Market &amp; Deep Research Briefings</h3>
+        <p>Generate cited multi-source research reports or one-shot ticker briefs combining sentiment, news &amp; catalysts.</p>
+        <div class="template-cmd">aiscale-pay ticker-brief NVDA
+aiscale-pay research \
+  "x402 adoption on Base" --depth deep</div>
+      </div>
+    </div>
+  </section>
+
   <!-- ── GETTING USDC ── -->
   <section id="get-usdc">
     <div class="section-label">Before you start</div>
@@ -467,9 +526,11 @@ npm install -g agent-services-platform
 }
 
 <span class="dim"># 3. Restart Claude/Cursor, then just ask:</span>
-<span class="dim"># "What's the sentiment for AAPL?"</span>
-<span class="dim"># "Analyze this contract for risks..."</span>
-<span class="dim"># "Review my code for security issues"</span></div>
+<span class="dim"># "Give me a full ticker brief for NVDA"</span>
+<span class="dim"># "Build a competitor battlecard for stripe.com"</span>
+<span class="dim"># "Analyze this vendor MSA for uncapped liability risks"</span>
+<span class="dim"># "Review src/auth.ts for OWASP security issues"</span>
+<span class="dim"># "Research enterprise adoption of x402 on Base (deep)"</span></div>
 
     <div id="tab-cli" class="code-block" style="display:none"><span class="dim"># Install globally (or use npx)</span>
 npm install -g agent-services-platform
@@ -477,15 +538,20 @@ npm install -g agent-services-platform
 <span class="dim"># Set your wallet key</span>
 <span class="hi">export MCP_PRIVATE_KEY=0xYOUR_PRIVATE_KEY</span>
 
-<span class="dim"># Make paid API calls from terminal</span>
-aiscale-pay sentiment AAPL            <span class="dim"># $0.002</span>
-aiscale-pay company stripe.com        <span class="dim"># $0.005</span>
-aiscale-pay news "AI agents"          <span class="dim"># $0.003</span>
-aiscale-pay enrich john@stripe.com    <span class="dim"># $0.008</span>
-aiscale-pay extract --url example.com <span class="dim"># $0.004</span>
-aiscale-pay research "Quantum state"  <span class="dim"># $0.15</span>
-aiscale-pay code --file ./src/app.ts  <span class="dim"># $0.05</span>
-aiscale-pay contract --url contract.pdf <span class="dim"># $0.10</span>
+<span class="dim"># High-value composite dossiers &amp; sub-agents</span>
+aiscale-pay ticker-brief NVDA                 <span class="dim"># $0.02</span>
+aiscale-pay prospect jane@stripe.com          <span class="dim"># $0.05</span>
+aiscale-pay competitor stripe.com             <span class="dim"># $0.10</span>
+aiscale-pay code --file ./src/app.ts          <span class="dim"># $0.05</span>
+aiscale-pay contract --url contract.pdf       <span class="dim"># $0.10</span>
+aiscale-pay research "Quantum state" --depth deep <span class="dim"># $0.15</span>
+
+<span class="dim"># Atomic data APIs</span>
+aiscale-pay sentiment AAPL                    <span class="dim"># $0.002</span>
+aiscale-pay company stripe.com                <span class="dim"># $0.005</span>
+aiscale-pay news "AI agents"                  <span class="dim"># $0.003</span>
+aiscale-pay enrich john@stripe.com            <span class="dim"># $0.008</span>
+aiscale-pay extract https://example.com       <span class="dim"># $0.004</span>
 
 <span class="dim"># Without MCP_PRIVATE_KEY, you'll see payment details (free to explore)</span></div>
 

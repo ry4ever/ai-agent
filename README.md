@@ -1,6 +1,6 @@
 # AiScale Agent Services — MCP Server
 
-> Give any AI agent real-world skills: deep research, contract analysis, code review, and data enrichment — paid per-request via [x402](https://x402.org) micropayments in USDC on Base L2. No API keys, no subscriptions.
+> Give any AI agent real-world skills: competitor battlecards, B2B prospect dossiers, ticker briefs, deep research, contract risk audits, and OWASP code review — paid per-request via [x402](https://x402.org) micropayments in USDC on Base L2. No API keys, no subscriptions.
 
 This package ships an **[MCP](https://modelcontextprotocol.io) server** that exposes the [AiScale Agent Services](https://agents.aiscale.pro) platform as tools to Claude Desktop, Cursor, VS Code, and any other MCP-compatible client.
 
@@ -32,17 +32,84 @@ Restart your client, then ask it to `list_services` to discover everything avail
 
 ## Tools
 
+### Recommended Composite Dossiers & Sub-Agents (One-Call Intelligence)
+
 | Tool | What it does | Price |
 |------|--------------|-------|
-| `synthesize_research` | AI research brief with citations | $0.15 |
-| `analyze_contract` | Contract risk analysis (PDF/text) | $0.10 |
-| `review_code` | Security + quality code review | $0.05 |
-| `get_company_profile` | Company data by domain | $0.005 |
-| `extract_structured_data` | URL/HTML → clean JSON | $0.004 |
-| `get_news_summary` | Summarized news for a topic | $0.003 |
-| `get_sentiment` | Stock ticker sentiment score | $0.002 |
-| `enrich_email` | Email → person/company details | $0.008 |
+| `get_ticker_brief` | All-in-one ticker sentiment + news + catalysts + risks + executive brief | $0.02 |
+| `build_prospect_dossier` | B2B lead dossier: contact + company + tech stack + news + outreach opener | $0.05 |
+| `build_competitor_dossier` | Competitor battlecard: company + pricing page extraction + news + SWOT | $0.10 |
+| `review_code` | OWASP Top 10 security & quality review for PR diffs and files | $0.05 |
+| `analyze_contract` | Clause-level NDA/MSA/SaaS risk audit (PDF URL or raw text) | $0.10 |
+| `synthesize_research` | Cited multi-source research brief (`quick`, `standard`, `deep`) | $0.15 |
+
+### Atomic Data APIs
+
+| Tool | What it does | Price |
+|------|--------------|-------|
+| `get_sentiment` | Stock/crypto ticker sentiment score (-1 to +1) | $0.002 |
+| `get_news_summary` | Summarized recent news for a topic | $0.003 |
+| `extract_structured_data` | URL/HTML → clean JSON entities, facts & tables | $0.004 |
+| `get_company_profile` | Company firmographics & tech stack by domain | $0.005 |
+| `enrich_email` | Email → person, role & LinkedIn details | $0.008 |
 | `list_services` | Discover all services + pricing | free |
+
+## Use-Case Templates
+
+### 1. CI Pull-Request Security Code Review (`$0.05/file`)
+Drop into GitHub Actions or run locally before merging to catch SQLi, XSS, auth flaws, and code smells:
+
+```yaml
+# .github/workflows/aiscale-code-review.yml
+name: AiScale Security Review
+on: [pull_request]
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          npx -y -p agent-services-platform aiscale-pay code \
+            --file src/index.ts \
+            --context "Production Express API entry point"
+        env:
+          MCP_PRIVATE_KEY: ${{ secrets.AISCALE_WALLET_KEY }}
+```
+
+### 2. B2B Sales Lead Enrichment & Competitor Battlecard (`$0.05` + `$0.10`)
+Qualify an inbound lead and generate a head-to-head battlecard with live pricing signals in two commands:
+
+```bash
+# Full prospect dossier (contact + company + news + cold opener)
+MCP_PRIVATE_KEY=0x... aiscale-pay prospect jane@stripe.com --goal "Pitch usage-based API billing"
+
+# Competitor intelligence dossier (company + /pricing extraction + SWOT + battlecard)
+MCP_PRIVATE_KEY=0x... aiscale-pay competitor linear.app --product "AI-native issue tracker"
+```
+
+### 3. Pre-Signature Contract Risk Audit (`$0.10`)
+Flag uncapped liability, auto-renewal traps, and one-sided clauses before signing an NDA, MSA, or SaaS order form:
+
+```bash
+# From a local text file
+MCP_PRIVATE_KEY=0x... aiscale-pay contract --file ./vendor-msa.txt
+
+# Or directly from a public PDF URL
+MCP_PRIVATE_KEY=0x... aiscale-pay contract --url https://example.com/saas-terms.pdf
+```
+
+### 4. Automated Market & Deep Research Briefings (`$0.02` / `$0.15`)
+Run daily portfolio briefings or deep cited market research from an agent or cron job:
+
+```bash
+# One-shot ticker brief (sentiment + news + catalysts + risks)
+MCP_PRIVATE_KEY=0x... aiscale-pay ticker-brief NVDA
+
+# Cited multi-source research report
+MCP_PRIVATE_KEY=0x... aiscale-pay research "Enterprise adoption of x402 micropayments on Base" --depth deep
+```
 
 ## Configuration
 
@@ -75,13 +142,6 @@ Without `MCP_PRIVATE_KEY`, calling a paid tool returns `402 Payment Required` wi
 1. **Get USDC on Base** — [bridge.base.org](https://bridge.base.org) (mainnet) or [faucet.circle.com](https://faucet.circle.com/) (testnet)
 2. **Set `MCP_PRIVATE_KEY`** — each call signs a unique x402 payment automatically
 3. Your key never leaves your machine
-
-You can also use the **`aiscale-pay` CLI** for one-off calls:
-```bash
-MCP_PRIVATE_KEY=0x... aiscale-pay sentiment AAPL     # $0.002
-MCP_PRIVATE_KEY=0x... aiscale-pay company stripe.com  # $0.005
-MCP_PRIVATE_KEY=0x... aiscale-pay research "State of AI" --depth deep  # $0.15
-```
 
 ## Links
 

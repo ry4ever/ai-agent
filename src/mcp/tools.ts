@@ -283,8 +283,8 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'build_competitor_dossier',
     description:
-      'RECOMMENDED one-shot Competitor Intelligence Dossier and sales battlecard for any company domain: combines company enrichment, pricing/product web page extraction, recent news, SWOT analysis (strengths, weaknesses, opportunities to win), positioning, pricing signals, threat level, and head-to-head talking points in a single call. ' +
-      'Prefer this over chaining separate get_company_profile + extract_structured_data + get_news_summary calls for competitive analysis, battlecards, market positioning, or pricing teardowns. ' +
+      'RECOMMENDED one-shot Competitor Intelligence Dossier and sales battlecard for any company domain: combines company enrichment, live pricing/product web page extraction, recent news, SWOT analysis (strengths, weaknesses, opportunities to win), market positioning, pricing signals, threat level (low/medium/high), and head-to-head talking points in a single call. ' +
+      'Call when the user asks "compare us to X", "build a battlecard for X", "tear down X\'s pricing", or for competitive landscape / win-loss prep — prefer this over chaining get_company_profile + extract_structured_data + get_news_summary. ' +
       'Costs ~$0.10 USDC per dossier.',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Competitor Intelligence Dossier' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.build_competitor_dossier },
@@ -293,17 +293,17 @@ export const MCP_TOOLS: Tool[] = [
       properties: {
         domain: {
           type: 'string',
-          description: 'Competitor website domain without scheme or www. Examples: "stripe.com", "openai.com", "linear.app".',
+          description: 'Competitor website domain without scheme or www. Examples: "stripe.com", "linear.app", "vercel.com".',
         },
         focusUrl: {
           type: 'string',
           description:
-            'Optional specific public URL (e.g. pricing or product page) to extract. Defaults to https://<domain>/pricing with homepage fallback.',
+            'Optional specific public URL to extract (e.g. "https://stripe.com/pricing" or "https://linear.app/features"). Defaults to https://<domain>/pricing with homepage fallback.',
         },
         yourProduct: {
           type: 'string',
           description:
-            'Optional brief description of your own product or positioning (up to 400 chars) to tailor battlecard talking points and opportunities to win.',
+            'Optional brief description of your own product or positioning (up to 400 chars), e.g. "Pay-per-call x402 micropayment API for AI agents". Tailors battlecard talking points and opportunities to win.',
         },
       },
       required: ['domain'],
@@ -312,11 +312,10 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'synthesize_research',
     description:
-      'Multi-source research brief for any question. ' +
-      'Searches across web sources, cross-references findings, and returns an executive summary, key claims with citations, grouped sections, and a confidence score 0–1. ' +
-      'Choose depth: "quick" for a one-paragraph briefing, "standard" for a full report, "deep" for 10+ sources with contradictions surfaced. ' +
-      'Call for market research, competitive analysis, due-diligence summaries, policy briefings, or any open-ended "tell me about X" question that would otherwise take a human an hour to Google. ' +
-      'Costs ~$0.15 USDC per brief.',
+      'Cited multi-source research report for any open-ended question: gathers live web/news sources, cross-references claims, and returns an executive summary, 5–8 key findings, structured thematic sections, source citations with relevance scores, and a 0–1 confidence score. ' +
+      'Choose depth: "quick" (fast executive brief, ~5–10s), "standard" (full multi-section report, default), or "deep" (10+ sources with nuanced trade-offs and caveats). ' +
+      'Call for market sizing, technology comparisons, regulatory briefings, investment/vendor due diligence, or any "research X / compare Y vs Z / what is the current state of W" request. ' +
+      'Costs ~$0.15 USDC per report.',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Multi-Source Research Synthesizer' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.synthesize_research },
     inputSchema: {
@@ -325,13 +324,13 @@ export const MCP_TOOLS: Tool[] = [
         question: {
           type: 'string',
           description:
-            'The research question in natural language, 10–500 characters. Phrase it as a question (e.g. "What is the current adoption of x402 micropayments on Base?") rather than a keyword list.',
+            'Natural-language research question (10–500 chars). Examples: "What is the current enterprise adoption of x402 micropayments on Base?", "Compare SOC 2 vs ISO 27001 compliance timelines for B2B SaaS startups".',
         },
         depth: {
           type: 'string',
           enum: ['quick', 'standard', 'deep'],
           description:
-            'Research depth: "quick" (3–5 sources, ~15s), "standard" (balanced, default), "deep" (10+ sources, ~60s, surfaces contradictions).',
+            'Research depth: "quick" (5 sources, fastest), "standard" (balanced multi-section brief, default), "deep" (10+ sources, deepest synthesis).',
           default: 'standard',
         },
       },
@@ -341,9 +340,9 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'analyze_contract',
     description:
-      'Risk-ranked analysis of a legal contract (NDA, SaaS agreement, employment, lease, SOW, loan, licence, etc.) from a PDF URL or raw text. ' +
-      'Returns extracted key terms, obligations, deadlines, severity-ranked risks (low → critical), red flags, a plain-English summary, and an overall risk score 1–10. ' +
-      'Call before signing anything, when reviewing a counterparty\'s draft, when a user asks "is this contract safe", or to flag concerning clauses in a vendor agreement. ' +
+      'Clause-level legal risk audit for any contract (NDA, MSA, SaaS agreement, DPA, SOW, employment offer, lease, vendor terms) from a public PDF/text URL or raw text. ' +
+      'Returns a plain-English summary, extracted key terms (parties, renewal, liability cap, IP, termination), severity-ranked risks (low/medium/high/critical) quoting exact clauses, red flags, and an overallRiskScore (1–10). ' +
+      'Call before signing an agreement, reviewing a counterparty redline, auditing vendor terms, or when the user asks "is this NDA/contract safe?", "check this MSA for traps", or "summarize key terms in this PDF". ' +
       'Costs ~$0.10 USDC per analysis.',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Contract Risk Analyzer' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.analyze_contract },
@@ -352,16 +351,16 @@ export const MCP_TOOLS: Tool[] = [
       properties: {
         url: {
           type: 'string',
-          description: 'Public URL to a contract PDF or plain-text file. Mutually exclusive with `text`.',
+          description: 'Public URL to a PDF or plain-text contract (e.g. "https://example.com/msa-2026.pdf"). Provide either `url` or `text`.',
         },
         text: {
           type: 'string',
           description:
-            'Raw contract text. Use when the contract is already in the conversation or clipboard. Mutually exclusive with `url`.',
+            'Raw contract text (up to 200,000 chars). Example: "MUTUAL NDA: Either party may terminate on 30 days notice; liability is uncapped...". Provide either `text` or `url`.',
         },
         filename: {
           type: 'string',
-          description: 'Original filename, for context in the analysis (e.g. "msa-acme-2026.pdf"). Optional.',
+          description: 'Original filename for context (e.g. "vendor-msa-2026.pdf", "mutual-nda.txt"). Optional.',
         },
       },
     },
@@ -369,10 +368,9 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'review_code',
     description:
-      'Security and quality review for a source-code snippet or file. ' +
-      'Flags vulnerabilities aligned with OWASP Top 10, code smells, and optimisation opportunities as structured findings with severity, line numbers, and fix suggestions. Overall score 1–10. ' +
-      'Supports TypeScript, JavaScript, Python, Go, Rust, Solidity, and most mainstream languages. ' +
-      "Call before merging a PR, when auditing a dependency, when the user asks \"is this code safe\" or \"review this function\", or to double-check LLM-generated code. " +
+      'Automated OWASP Top 10 security audit and code-quality review for a PR diff, file, or snippet (TypeScript, JavaScript, Python, Go, Rust, Solidity, SQL, and more). ' +
+      'Returns an executive summary, line-referenced security vulnerabilities (low/medium/high/critical — SQLi, XSS, SSRF, auth bypass, secrets, reentrancy), codeSmells with concrete fixes, prioritized suggestions, and an overallScore (1–10). ' +
+      'Call in CI PR review workflows, before merging sensitive changes, when auditing smart contracts or LLM-generated code, or when the user asks "review this PR/diff", "check this for security vulnerabilities", or "is this function safe?". ' +
       'Costs ~$0.05 USDC per review.',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Code Security & Quality Reviewer' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.review_code },
@@ -381,20 +379,20 @@ export const MCP_TOOLS: Tool[] = [
       properties: {
         code: {
           type: 'string',
-          description: 'Source code to review (single file or snippet, up to ~100 kB).',
+          description: 'Source code, file contents, or git diff to audit (up to 100,000 chars). Example: "const q = `SELECT * FROM users WHERE id = ${req.params.id}`".',
         },
         language: {
           type: 'string',
           description:
-            'Programming language, if known. Helps the reviewer apply language-specific lints. Examples: "typescript", "python", "go", "rust", "solidity".',
+            'Programming language (auto-detected from `filename` if omitted). Examples: "typescript", "python", "go", "rust", "solidity".',
         },
         filename: {
           type: 'string',
-          description: 'Original filename, used for language auto-detection when `language` is omitted (e.g. "handler.ts"). Optional.',
+          description: 'Original filename for language auto-detection and context (e.g. "src/auth/login.ts", "Vault.sol"). Optional.',
         },
         context: {
           type: 'string',
-          description: 'One or two sentences explaining what the code is meant to do. Improves the reviewer\'s judgement on intent-vs-bug. Optional.',
+          description: 'Brief intent note (up to 1,000 chars), e.g. "Express webhook handler validating Stripe signatures". Optional.',
         },
       },
       required: ['code'],
