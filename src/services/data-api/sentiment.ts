@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
-import { getRedisClient } from '../../utils/redis';
+import { getCachedJson, setCachedJson } from '../../utils/cache';
 import { logger } from '../../middleware/logger';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
@@ -22,24 +22,14 @@ export interface SentimentResult {
 export async function getSentimentData(req: Request, rawTicker: string): Promise<SentimentResult> {
   const ticker = rawTicker.toUpperCase().trim();
   const cacheKey = `sentiment:${ticker}`;
-  const redis = getRedisClient();
 
-  if (redis) {
-    try {
-      const cached = await redis.get(cacheKey);
-      if (cached) {
-        return JSON.parse(cached) as SentimentResult;
-      }
-    } catch (err) {
-      logger.warn('Redis cache miss (error)', { key: cacheKey, err });
-    }
+  const cached = await getCachedJson<SentimentResult>(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   const result = await fetchSentiment(req, ticker);
-
-  if (redis) {
-    await redis.setex(cacheKey, CACHE_TTL, JSON.stringify(result)).catch(() => {});
-  }
+  await setCachedJson(cacheKey, CACHE_TTL, result);
 
   return result;
 }

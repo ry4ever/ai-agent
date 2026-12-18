@@ -6,6 +6,7 @@ import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD, type GeminiUsage } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 import { getCachedJson, hashCacheKey, setCachedJson } from '../../utils/cache';
+import { getNextRecommendedTools } from '../../mcp/tools';
 
 const CACHE_TTL = 86400; // 24 hours
 
@@ -71,7 +72,10 @@ export async function codeReviewerHandler(req: Request, res: Response): Promise<
   });
   const cached = await getCachedJson<CodeReviewResult>(cacheKey);
   if (cached) {
-    res.json(cached);
+    res.json({
+      ...cached,
+      nextRecommendedTools: getNextRecommendedTools('review_code'),
+    });
     return;
   }
 
@@ -89,7 +93,10 @@ export async function codeReviewerHandler(req: Request, res: Response): Promise<
       },
     });
     await setCachedJson(cacheKey, CACHE_TTL, result);
-    res.json(result);
+    res.json({
+      ...result,
+      nextRecommendedTools: getNextRecommendedTools('review_code'),
+    });
   } catch (err) {
     logger.error('Code review failed', { filename, ...serializeError(err) });
     res.status(502).json({ error: 'Code review failed' });
@@ -136,16 +143,61 @@ ${code}
   const jsonMatch = raw.match(/\{[\s\S]*\}/);
   if (!jsonMatch) throw new Error('No JSON in Gemini response');
 
-  const parsed = JSON.parse(jsonMatch[0]) as Omit<CodeReviewResult, 'reviewedAt'>;
+  const parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
 
   return {
-    result: {
-      ...parsed,
-      overallScore: Math.max(1, Math.min(10, parsed.overallScore)),
-      reviewedAt: new Date().toISOString(),
-    },
+    result: normalizeCodeReviewResult(parsed),
     usage,
     model,
+  };
+}
+
+const VALID_SEVERITIES = new Set<Vulnerability['severity']>(['low', 'medium', 'high', 'critical']);
+
+/**
+ * Guarantees a deterministic JSON schema for /api/v1/review/code regardless of
+ * LLM variance (missing arrays, non-finite scores, invalid severities, extra keys).
+ */
+export function normalizeCodeReviewResult(raw: Record<string, unknown>): CodeReviewResult {
+  const rawVulns = Array.isArray(raw.vulnerabilities) ? raw.vulnerabilities : [];
+  const vulnerabilities: Vulnerability[] = rawVulns
+    .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object'))
+    .map((v) => {
+      const sev = typeof v.severity === 'string' && VALID_SEVERITIES.has(v.severity as Vulnerability['severity'])
+        ? (v.severity as Vulnerability['severity'])
+        : 'medium';
+      const lineNum = typeof v.line === 'number' && Number.isFinite(v.line) ? Math.trunc(v.line) : undefined;
+      return {
+        severity: sev,
+        type: typeof v.type === 'string' ? v.type : 'security',
+        description: typeof v.description === 'string' ? v.description : '',
+        ...(lineNum !== undefined ? { line: lineNum } : {}),
+      };
+    });
+
+  const rawSmells = Array.isArray(raw.codeSmells) ? raw.codeSmells : [];
+  const codeSmells: CodeSmell[] = rawSmells
+    .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+    .map((s) => ({
+      type: typeof s.type === 'string' ? s.type : 'maintainability',
+      description: typeof s.description === 'string' ? s.description : '',
+      suggestion: typeof s.suggestion === 'string' ? s.suggestion : '',
+    }));
+
+  const suggestions = Array.isArray(raw.suggestions)
+    ? raw.suggestions.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+    : [];
+
+  const rawScore = Number(raw.overallScore);
+  const overallScore = Number.isFinite(rawScore) ? Math.max(1, Math.min(10, rawScore)) : 5;
+
+  return {
+    summary: typeof raw.summary === 'string' ? raw.summary : '',
+    vulnerabilities,
+    codeSmells,
+    suggestions,
+    overallScore,
+    reviewedAt: new Date().toISOString(),
   };
 }
 

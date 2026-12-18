@@ -6,8 +6,13 @@ let redisClient: Redis | null = null;
 export function getRedisClient(): Redis | null {
   if (redisClient) return redisClient;
 
+  const redisUrl = process.env.REDIS_URL?.trim();
+  if (!redisUrl) {
+    return null;
+  }
+
   try {
-    redisClient = new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379', {
+    redisClient = new Redis(redisUrl, {
       // Buffer commands briefly during reconnect instead of failing them
       // immediately with "Stream isn't writeable". `maxRetriesPerRequest: 3`
       // caps the wait per command, and callers already handle errors (cache

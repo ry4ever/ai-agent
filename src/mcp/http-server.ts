@@ -19,7 +19,7 @@ import {
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { SERVICE_DEFINITIONS } from '../config/services';
-import { MCP_TOOLS as TOOLS } from './tools';
+import { MCP_TOOLS as TOOLS, getNextRecommendedTools } from './tools';
 
 // ---------------------------------------------------------------------------
 // Tool call handler — discovery mode (no self-HTTP calls)
@@ -68,16 +68,22 @@ function callTool(
           })),
           install: 'npm install -g agent-services-platform',
           website: 'https://agents.aiscale.pro',
+          nextRecommendedTools: getNextRecommendedTools('list_services'),
         }, null, 2),
       }],
     };
   }
 
   const price = PRICING[name] ?? 'unknown';
+  const nextTools = getNextRecommendedTools(name);
+  const followUp =
+    nextTools.length > 0
+      ? `\n\nRecommended follow-up tools:\n${nextTools.map((t) => `- ${t.tool} (${t.priceUSDC}): ${t.when}`).join('\n')}`
+      : '';
   return {
     content: [{
       type: 'text',
-      text: `${name} costs ${price} USDC per call.\n\n${PAYMENT_INSTRUCTIONS}`,
+      text: `${name} costs ${price} USDC per call.\n\n${PAYMENT_INSTRUCTIONS}${followUp}`,
     }],
   };
 }

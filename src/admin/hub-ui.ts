@@ -804,8 +804,17 @@ export function renderAdminHubHtml(): string {
       <div class="card">
         <div class="card-header">
           <div>
-            <div class="card-title">Top Paying Agents &amp; Repeat Buyers</div>
-            <div class="card-sub">Highest-spend wallets and ZeroClick agent accounts in the selected window</div>
+            <div class="card-title">Top Paying Agents &amp; Weekly Churn Monitor</div>
+            <div class="card-sub">Highest-spend wallets and ZeroClick agent accounts — flags repeat buyers quiet &gt;7d (At Risk) or &gt;21d (Churned)</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
+            <div id="agents-retention-summary" style="display:flex;gap:.35rem;flex-wrap:wrap"></div>
+            <select id="agents-filter-status" class="select" aria-label="Filter agents by retention status">
+              <option value="all">All Agents</option>
+              <option value="churn_watch">Churn Watch (At Risk + Churned)</option>
+              <option value="active">Active (&le;7d)</option>
+              <option value="single_call">Single-Call</option>
+            </select>
           </div>
         </div>
         <div class="table-wrap">
@@ -819,6 +828,7 @@ export function renderAdminHubHtml(): string {
                 <th>Favorite Endpoint</th>
                 <th class="num">Total Spend</th>
                 <th class="num">Net Profit</th>
+                <th>Retention</th>
                 <th>Last Seen</th>
               </tr>
             </thead>
@@ -929,6 +939,7 @@ export function renderAdminHubHtml(): string {
     runs: [],
     proposalFilterStatus: 'all',
     proposalFilterCategory: 'all',
+    agentFilterStatus: 'all',
     txOffset: 0,
     txLimit: 25,
     txService: '',
@@ -1341,14 +1352,70 @@ export function renderAdminHubHtml(): string {
     });
   }
 
+  function deriveAgentRetention(a) {
+    if (a.retention_status) {
+      return {
+        status: a.retention_status,
+        days: typeof a.days_since_last_seen === 'number' ? a.days_since_last_seen : null,
+      };
+    }
+    const lastMs = a.last_seen ? Date.parse(a.last_seen) : NaN;
+    const days = Number.isFinite(lastMs) ? Math.max(0, Math.round(((Date.now() - lastMs) / 86400000) * 10) / 10) : null;
+    const isRepeat = (a.total_requests || 0) > 1;
+    let status = 'active';
+    if (days === null || days > 21) status = isRepeat ? 'churned' : 'single_call';
+    else if (days > 7) status = isRepeat ? 'at_risk' : 'single_call';
+    return { status, days };
+  }
+
   function renderAgents(report) {
     const agents = report.top_agents || [];
-    if (agents.length === 0) {
-      $('agents-tbody').innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:1.5rem">No paying agents recorded in this window.</td></tr>';
+    const enriched = agents.map((a) => ({ agent: a, ret: deriveAgentRetention(a) }));
+
+    const counts = { active: 0, at_risk: 0, churned: 0, single_call: 0 };
+    let atRiskSpend = 0;
+    enriched.forEach(({ agent, ret }) => {
+      counts[ret.status] = (counts[ret.status] || 0) + 1;
+      if (ret.status === 'at_risk' || ret.status === 'churned') {
+        atRiskSpend += Number(agent.total_usdc || 0);
+      }
+    });
+
+    const summaryEl = $('agents-retention-summary');
+    if (summaryEl) {
+      summaryEl.innerHTML =
+        '<span class="pill pill-green">Active &le;7d: ' + counts.active + '</span>' +
+        '<span class="pill pill-amber">At Risk: ' + counts.at_risk + '</span>' +
+        '<span class="pill pill-red">Churned: ' + counts.churned + '</span>' +
+        '<span class="pill pill-muted">1-Call: ' + counts.single_call + '</span>' +
+        (atRiskSpend > 0 ? '<span class="pill pill-red">' + esc(fmtUsd(atRiskSpend)) + ' churn risk</span>' : '');
+    }
+
+    const filter = state.agentFilterStatus || 'all';
+    const filtered = enriched.filter(({ ret }) => {
+      if (filter === 'churn_watch') return ret.status === 'at_risk' || ret.status === 'churned';
+      if (filter === 'active') return ret.status === 'active';
+      if (filter === 'single_call') return ret.status === 'single_call';
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      $('agents-tbody').innerHTML = '<tr><td colspan="9" class="muted" style="text-align:center;padding:1.5rem">' +
+        (agents.length === 0 ? 'No paying agents recorded in this window.' : 'No agents match the selected retention filter.') +
+        '</td></tr>';
       return;
     }
-    $('agents-tbody').innerHTML = agents.map((a) =>
-      '<tr>' +
+
+    const badgeMap = {
+      active: '<span class="pill pill-green">Active</span>',
+      at_risk: '<span class="pill pill-amber">At Risk</span>',
+      churned: '<span class="pill pill-red">Churned</span>',
+      single_call: '<span class="pill pill-muted">1-Call</span>',
+    };
+
+    $('agents-tbody').innerHTML = filtered.map(({ agent: a, ret }) => {
+      const ago = ret.days !== null ? ' (' + (ret.days < 1 ? '<1d' : Math.round(ret.days) + 'd') + ' ago)' : '';
+      return '<tr>' +
         '<td class="mono">' + esc(shortId(a.agent_address)) + ' <button class="copy-btn" data-copy="' + esc(a.agent_address) + '" title="Copy full ID">⧉</button></td>' +
         '<td><span class="pill ' + (a.primary_rail === 'zeroclick' ? 'pill-violet' : 'pill-blue') + '">' + esc(a.primary_rail) + '</span></td>' +
         '<td class="num">' + a.total_requests + '</td>' +
@@ -1356,9 +1423,10 @@ export function renderAdminHubHtml(): string {
         '<td><code>' + esc(a.favorite_endpoint) + '</code></td>' +
         '<td class="num green">' + esc(fmtUsd(a.total_usdc)) + '</td>' +
         '<td class="num">' + esc(fmtUsd(a.net_profit_usd)) + '</td>' +
-        '<td class="mono muted">' + esc(fmtTime(a.last_seen)) + '</td>' +
-      '</tr>'
-    ).join('');
+        '<td>' + (badgeMap[ret.status] || badgeMap.single_call) + '</td>' +
+        '<td class="mono muted">' + esc(fmtTime(a.last_seen) + ago) + '</td>' +
+      '</tr>';
+    }).join('');
     bindCopyButtons($('agents-tbody'));
   }
 
@@ -1859,6 +1927,11 @@ export function renderAdminHubHtml(): string {
   $('tx-next').addEventListener('click', () => {
     state.txOffset += state.txLimit;
     loadTransactions();
+  });
+
+  $('agents-filter-status').addEventListener('change', (e) => {
+    state.agentFilterStatus = e.target.value || 'all';
+    if (state.report) renderAgents(state.report);
   });
 
   // Auto-unlock if key is saved

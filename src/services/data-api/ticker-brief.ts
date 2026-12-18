@@ -6,6 +6,7 @@ import { getCachedJson, setCachedJson } from '../../utils/cache';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
+import { getNextRecommendedTools } from '../../mcp/tools';
 
 const CACHE_TTL = 300; // 5 minutes
 
@@ -36,7 +37,10 @@ export async function tickerBriefHandler(req: Request, res: Response): Promise<v
   const cacheKey = `ticker_brief:${ticker}`;
   const cached = await getCachedJson<TickerBriefResult>(cacheKey);
   if (cached) {
-    res.json(cached);
+    res.json({
+      ...cached,
+      nextRecommendedTools: getNextRecommendedTools('get_ticker_brief'),
+    });
     return;
   }
 
@@ -48,7 +52,10 @@ export async function tickerBriefHandler(req: Request, res: Response): Promise<v
 
     const brief = await buildTickerBrief(req, ticker, sentiment, news.summaries);
     await setCachedJson(cacheKey, CACHE_TTL, brief);
-    res.json(brief);
+    res.json({
+      ...brief,
+      nextRecommendedTools: getNextRecommendedTools('get_ticker_brief'),
+    });
   } catch (err) {
     logger.error('Ticker brief generation failed', { ticker, err });
     res.status(502).json({ error: 'Failed to generate ticker brief', ticker });

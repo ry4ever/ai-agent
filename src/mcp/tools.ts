@@ -16,11 +16,215 @@
  *
  * High-value composite dossiers are listed first so agent routers prefer
  * one-shot synthesized intelligence over chaining multiple atomic lookups.
+ * Every tool also publishes structured `_meta.nextRecommendedTools` workflow
+ * chains and read-only MCP `annotations` to improve router reliability and
+ * multi-step retention.
  *
  * Tool names, `required` fields, and parameter shapes are stable — any rename
  * is a breaking change for existing clients.
  */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+
+export interface NextRecommendedTool {
+  tool: string;
+  endpoint: string;
+  priceUSDC: string;
+  when: string;
+}
+
+export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> = {
+  get_ticker_brief: [
+    {
+      tool: 'synthesize_research',
+      endpoint: 'POST /api/v1/research',
+      priceUSDC: '$0.15',
+      when: 'Deep-dive into a specific catalyst, macro risk, or earnings thesis surfaced in the brief.',
+    },
+    {
+      tool: 'build_competitor_dossier',
+      endpoint: 'POST /api/v1/competitor',
+      priceUSDC: '$0.10',
+      when: 'Benchmark a key competitor domain mentioned alongside this ticker.',
+    },
+  ],
+  build_prospect_dossier: [
+    {
+      tool: 'build_competitor_dossier',
+      endpoint: 'POST /api/v1/competitor',
+      priceUSDC: '$0.10',
+      when: 'Build a head-to-head battlecard against the prospect’s incumbent vendor.',
+    },
+    {
+      tool: 'synthesize_research',
+      endpoint: 'POST /api/v1/research',
+      priceUSDC: '$0.15',
+      when: 'Research industry trends or regulatory pressures affecting the prospect’s vertical.',
+    },
+  ],
+  build_competitor_dossier: [
+    {
+      tool: 'build_prospect_dossier',
+      endpoint: 'POST /api/v1/prospect',
+      priceUSDC: '$0.05',
+      when: 'Turn competitive insights into a personalized outreach dossier for a target buyer.',
+    },
+    {
+      tool: 'synthesize_research',
+      endpoint: 'POST /api/v1/research',
+      priceUSDC: '$0.15',
+      when: 'Run a multi-source market study on the broader category and emerging challengers.',
+    },
+  ],
+  synthesize_research: [
+    {
+      tool: 'build_competitor_dossier',
+      endpoint: 'POST /api/v1/competitor',
+      priceUSDC: '$0.10',
+      when: 'Drill into a specific company’s pricing, positioning, and SWOT battlecard.',
+    },
+    {
+      tool: 'get_ticker_brief',
+      endpoint: 'GET /api/v1/ticker-brief/:ticker',
+      priceUSDC: '$0.02',
+      when: 'Check live market sentiment and recent catalysts for a public company from the brief.',
+    },
+  ],
+  analyze_contract: [
+    {
+      tool: 'synthesize_research',
+      endpoint: 'POST /api/v1/research',
+      priceUSDC: '$0.15',
+      when: 'Research market-standard terms or regulatory compliance requirements for flagged clauses.',
+    },
+    {
+      tool: 'build_prospect_dossier',
+      endpoint: 'POST /api/v1/prospect',
+      priceUSDC: '$0.05',
+      when: 'Run background company & news due diligence on the counterparty before signing.',
+    },
+  ],
+  review_code: [
+    {
+      tool: 'synthesize_research',
+      endpoint: 'POST /api/v1/research',
+      priceUSDC: '$0.15',
+      when: 'Research OWASP remediation patterns, CVE details, or library security advisories for flagged vulnerabilities.',
+    },
+    {
+      tool: 'analyze_contract',
+      endpoint: 'POST /api/v1/analyze/contract',
+      priceUSDC: '$0.10',
+      when: 'Review third-party SDK, API, or open-source licensing terms before shipping the code.',
+    },
+  ],
+  get_sentiment: [
+    {
+      tool: 'get_ticker_brief',
+      endpoint: 'GET /api/v1/ticker-brief/:ticker',
+      priceUSDC: '$0.02',
+      when: 'Upgrade to a full ticker briefing with summarized news, bullish catalysts, and risks.',
+    },
+    {
+      tool: 'synthesize_research',
+      endpoint: 'POST /api/v1/research',
+      priceUSDC: '$0.15',
+      when: 'Investigate the fundamental thesis driving extreme bullish or bearish sentiment.',
+    },
+  ],
+  get_company_profile: [
+    {
+      tool: 'build_prospect_dossier',
+      endpoint: 'POST /api/v1/prospect',
+      priceUSDC: '$0.05',
+      when: 'Combine this company profile with contact enrichment, recent news, and a sales opener.',
+    },
+    {
+      tool: 'build_competitor_dossier',
+      endpoint: 'POST /api/v1/competitor',
+      priceUSDC: '$0.10',
+      when: 'Expand into a full competitive battlecard with pricing extraction and SWOT analysis.',
+    },
+  ],
+  enrich_email: [
+    {
+      tool: 'build_prospect_dossier',
+      endpoint: 'POST /api/v1/prospect',
+      priceUSDC: '$0.05',
+      when: 'Generate pain points, personalization hooks, and a ready-to-send outreach opener.',
+    },
+    {
+      tool: 'get_company_profile',
+      endpoint: 'GET /api/v1/company/:domain',
+      priceUSDC: '$0.005',
+      when: 'Inspect the contact’s employer firmographics and tech stack.',
+    },
+  ],
+  get_news_summary: [
+    {
+      tool: 'get_ticker_brief',
+      endpoint: 'GET /api/v1/ticker-brief/:ticker',
+      priceUSDC: '$0.02',
+      when: 'Combine news with real-time sentiment scoring, catalysts, and risks for a ticker.',
+    },
+    {
+      tool: 'build_competitor_dossier',
+      endpoint: 'POST /api/v1/competitor',
+      priceUSDC: '$0.10',
+      when: 'Turn company news into a structured competitive battlecard.',
+    },
+    {
+      tool: 'synthesize_research',
+      endpoint: 'POST /api/v1/research',
+      priceUSDC: '$0.15',
+      when: 'Synthesize a cited multi-source report on the topic.',
+    },
+  ],
+  extract_structured_data: [
+    {
+      tool: 'build_competitor_dossier',
+      endpoint: 'POST /api/v1/competitor',
+      priceUSDC: '$0.10',
+      when: 'Synthesize extracted pricing/product facts with company intel and news into a battlecard.',
+    },
+    {
+      tool: 'synthesize_research',
+      endpoint: 'POST /api/v1/research',
+      priceUSDC: '$0.15',
+      when: 'Cross-reference extracted claims across external web sources.',
+    },
+  ],
+  list_services: [
+    {
+      tool: 'get_ticker_brief',
+      endpoint: 'GET /api/v1/ticker-brief/:ticker',
+      priceUSDC: '$0.02',
+      when: 'Start with a one-shot market intelligence brief for a stock or crypto ticker.',
+    },
+    {
+      tool: 'build_prospect_dossier',
+      endpoint: 'POST /api/v1/prospect',
+      priceUSDC: '$0.05',
+      when: 'Start with a one-shot B2B sales prospect dossier.',
+    },
+    {
+      tool: 'build_competitor_dossier',
+      endpoint: 'POST /api/v1/competitor',
+      priceUSDC: '$0.10',
+      when: 'Start with a one-shot competitive intelligence battlecard.',
+    },
+  ],
+};
+
+export function getNextRecommendedTools(toolName: string): NextRecommendedTool[] {
+  return MCP_NEXT_RECOMMENDED_TOOLS[toolName] ?? [];
+}
+
+const READ_ONLY_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: true,
+} as const;
 
 export const MCP_TOOLS: Tool[] = [
   {
@@ -29,6 +233,8 @@ export const MCP_TOOLS: Tool[] = [
       'RECOMMENDED one-shot market intelligence brief for a stock, ETF, or crypto ticker: combines real-time sentiment scoring, top summarized news headlines, key bullish catalysts, risks, and a concise executive summary in a single call. ' +
       'Prefer this over chaining separate get_sentiment + get_news_summary calls whenever the user asks for a stock/ticker update, pre-trade briefing, or "give me the latest on NVDA/AAPL/TSLA". ' +
       'Costs ~$0.02 USDC per call (paid automatically if MCP_PRIVATE_KEY is set).',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Composite Ticker Market Brief' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.get_ticker_brief },
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -46,6 +252,8 @@ export const MCP_TOOLS: Tool[] = [
       'RECOMMENDED one-shot B2B sales prospect dossier from an email and/or company domain: combines contact enrichment, company profile, tech stack, recent company news, likely pain points, personalization hooks, a suggested subject line, and an outreach opener in a single call. ' +
       'Prefer this over chaining separate enrich_email + get_company_profile + get_news_summary calls when qualifying a B2B lead, preparing for a sales call, or personalizing cold outreach. ' +
       'Costs ~$0.05 USDC per dossier.',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'B2B Sales Prospect Dossier' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.build_prospect_dossier },
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -78,6 +286,8 @@ export const MCP_TOOLS: Tool[] = [
       'RECOMMENDED one-shot Competitor Intelligence Dossier and sales battlecard for any company domain: combines company enrichment, pricing/product web page extraction, recent news, SWOT analysis (strengths, weaknesses, opportunities to win), positioning, pricing signals, threat level, and head-to-head talking points in a single call. ' +
       'Prefer this over chaining separate get_company_profile + extract_structured_data + get_news_summary calls for competitive analysis, battlecards, market positioning, or pricing teardowns. ' +
       'Costs ~$0.10 USDC per dossier.',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Competitor Intelligence Dossier' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.build_competitor_dossier },
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -107,6 +317,8 @@ export const MCP_TOOLS: Tool[] = [
       'Choose depth: "quick" for a one-paragraph briefing, "standard" for a full report, "deep" for 10+ sources with contradictions surfaced. ' +
       'Call for market research, competitive analysis, due-diligence summaries, policy briefings, or any open-ended "tell me about X" question that would otherwise take a human an hour to Google. ' +
       'Costs ~$0.15 USDC per brief.',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Multi-Source Research Synthesizer' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.synthesize_research },
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -133,6 +345,8 @@ export const MCP_TOOLS: Tool[] = [
       'Returns extracted key terms, obligations, deadlines, severity-ranked risks (low → critical), red flags, a plain-English summary, and an overall risk score 1–10. ' +
       'Call before signing anything, when reviewing a counterparty\'s draft, when a user asks "is this contract safe", or to flag concerning clauses in a vendor agreement. ' +
       'Costs ~$0.10 USDC per analysis.',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Contract Risk Analyzer' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.analyze_contract },
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -160,6 +374,8 @@ export const MCP_TOOLS: Tool[] = [
       'Supports TypeScript, JavaScript, Python, Go, Rust, Solidity, and most mainstream languages. ' +
       "Call before merging a PR, when auditing a dependency, when the user asks \"is this code safe\" or \"review this function\", or to double-check LLM-generated code. " +
       'Costs ~$0.05 USDC per review.',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Code Security & Quality Reviewer' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.review_code },
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -191,6 +407,8 @@ export const MCP_TOOLS: Tool[] = [
       'Returns a signed score from -1 (bearish) to +1 (bullish), a human-readable label, mention volume, and source count. ' +
       'Use only when you need the bare numeric score; for sentiment + news + catalysts + risks + executive briefing in one call, prefer `get_ticker_brief`. ' +
       'Costs ~$0.002 USDC per call (paid automatically if MCP_PRIVATE_KEY is set).',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Ticker Sentiment Score' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.get_sentiment },
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -209,6 +427,8 @@ export const MCP_TOOLS: Tool[] = [
       'Basic company profile from a website domain: legal name, industry, headcount, founding year, HQ location, social links, and detected tech stack. ' +
       'Use for lightweight firmographic lookup; for B2B outreach dossiers prefer `build_prospect_dossier`, or for SWOT/pricing battlecards prefer `build_competitor_dossier`. ' +
       'Costs ~$0.005 USDC per call.',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Company Profile Lookup' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.get_company_profile },
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -227,6 +447,8 @@ export const MCP_TOOLS: Tool[] = [
       'Person lookup from an email address: full name, employer, job title, LinkedIn URL, and a confidence score. ' +
       'Use for bare contact lookup; for full lead + company + recent news + outreach opener in one call, prefer `build_prospect_dossier`. ' +
       'Costs ~$0.008 USDC per call.',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Email Contact Enrichment' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.enrich_email },
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -245,6 +467,8 @@ export const MCP_TOOLS: Tool[] = [
       'Returns titled items with source, URL, relevance score, and a 1–2 sentence takeaway. ' +
       'For stock/crypto briefings prefer `get_ticker_brief`, and for competitive intel prefer `build_competitor_dossier`. ' +
       'Costs ~$0.003 USDC per call.',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'News Topic Summary' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.get_news_summary },
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -263,6 +487,8 @@ export const MCP_TOOLS: Tool[] = [
       'Scrape and extract structured JSON from any web page (or raw HTML): named entities, key facts, tables, and metadata. ' +
       'Call when the user shares a URL and expects data back as rows or objects, when ingesting a webpage without writing a custom scraper, or to pull structured facts from a documentation page before answering. ' +
       'Costs ~$0.004 USDC per call.',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Structured Web Data Extractor' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.extract_structured_data },
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -285,6 +511,8 @@ export const MCP_TOOLS: Tool[] = [
       'Discover every tool exposed by this server: endpoint path, HTTP method, price in USDC, description, response schema, and typical latency. ' +
       'Call once at startup to see what\'s available, or whenever you need to confirm pricing or response shape before invoking a specific tool. ' +
       'Free (no payment required).',
+    annotations: { ...READ_ONLY_ANNOTATIONS, openWorldHint: false, title: 'List Available Services' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.list_services },
     inputSchema: {
       type: 'object' as const,
       properties: {},

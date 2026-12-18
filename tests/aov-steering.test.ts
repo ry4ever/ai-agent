@@ -4,6 +4,7 @@ import { MCP_TOOLS } from '../src/mcp/tools';
 import { buildLlmsTxt } from '../src/discovery/llms';
 import { sentimentHandler } from '../src/services/data-api/sentiment';
 import { companyHandler } from '../src/services/data-api/company';
+import { clearMemoryCache } from '../src/utils/cache';
 
 const mockRedisGet = vi.fn();
 
@@ -59,7 +60,10 @@ describe('High-AOV composite discovery steering', () => {
 });
 
 describe('Composite follow-up hints on atomic endpoints', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearMemoryCache();
+  });
 
   it('includes suggestedNext hint for /api/v1/ticker-brief on GET /api/v1/sentiment/:ticker', async () => {
     mockRedisGet.mockResolvedValueOnce(

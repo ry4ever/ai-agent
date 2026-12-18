@@ -33,7 +33,7 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { MCP_TOOLS as TOOLS } from './tools';
+import { MCP_TOOLS as TOOLS, getNextRecommendedTools } from './tools';
 
 const PLATFORM_URL = process.env.PLATFORM_URL ?? 'https://agents.aiscale.pro';
 const PRIVATE_KEY = process.env.MCP_PRIVATE_KEY ?? '';
@@ -187,8 +187,14 @@ async function callTool(
         };
     }
 
+    const nextRecommendedTools = getNextRecommendedTools(name);
+    const enriched =
+      response && typeof response === 'object' && !Array.isArray(response) && nextRecommendedTools.length > 0
+        ? { ...(response as Record<string, unknown>), nextRecommendedTools }
+        : response;
+
     return {
-      content: [{ type: 'text', text: JSON.stringify(response, null, 2) }],
+      content: [{ type: 'text', text: JSON.stringify(enriched, null, 2) }],
     };
   } catch (err) {
     const e = err as { status?: number; data?: unknown; message: string };

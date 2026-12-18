@@ -169,12 +169,41 @@ ${truncated}`,
   const jsonMatch = raw.match(/\{[\s\S]*\}/);
   if (!jsonMatch) throw new Error('No JSON in Gemini response');
 
-  const parsed = JSON.parse(jsonMatch[0]) as Omit<ContractAnalysis, 'analyzedAt'>;
+  const parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+  const validSeverities = new Set(['low', 'medium', 'high', 'critical']);
+
+  const keyTerms = (Array.isArray(parsed.keyTerms) ? parsed.keyTerms : [])
+    .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+    .map((t) => ({
+      term: typeof t.term === 'string' ? t.term : '',
+      value: typeof t.value === 'string' ? t.value : String(t.value ?? ''),
+      ...(typeof t.page === 'number' && Number.isFinite(t.page) ? { page: Math.trunc(t.page) } : {}),
+    }));
+
+  const risks = (Array.isArray(parsed.risks) ? parsed.risks : [])
+    .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+    .map((r) => ({
+      severity: (typeof r.severity === 'string' && validSeverities.has(r.severity)
+        ? r.severity
+        : 'medium') as 'low' | 'medium' | 'high' | 'critical',
+      description: typeof r.description === 'string' ? r.description : '',
+      clause: typeof r.clause === 'string' ? r.clause : '',
+    }));
+
+  const redFlags = Array.isArray(parsed.redFlags)
+    ? parsed.redFlags.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+    : [];
+
+  const rawRiskScore = Number(parsed.overallRiskScore);
+  const overallRiskScore = Number.isFinite(rawRiskScore) ? Math.max(1, Math.min(10, rawRiskScore)) : 5;
 
   return {
     result: {
-      ...parsed,
-      overallRiskScore: Math.max(1, Math.min(10, parsed.overallRiskScore)),
+      summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+      keyTerms,
+      risks,
+      redFlags,
+      overallRiskScore,
       analyzedAt: new Date().toISOString(),
     },
     usage,

@@ -142,14 +142,26 @@ Return a JSON object:
     ...(parsed.citations ?? []),
   ].slice(0, 10);
 
+  const rawConfidence = Number(parsed.confidence);
+  const confidence = Number.isFinite(rawConfidence) ? Math.max(0, Math.min(1, rawConfidence)) : 0.5;
+
   return {
     result: {
       question,
-      summary: parsed.summary ?? '',
-      keyFindings: parsed.keyFindings ?? [],
-      sections: parsed.sections ?? [],
+      summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+      keyFindings: Array.isArray(parsed.keyFindings)
+        ? parsed.keyFindings.filter((f): f is string => typeof f === 'string')
+        : [],
+      sections: Array.isArray(parsed.sections)
+        ? parsed.sections
+            .filter((s): s is { title: string; content: string } => Boolean(s && typeof s === 'object'))
+            .map((s) => ({
+              title: typeof s.title === 'string' ? s.title : '',
+              content: typeof s.content === 'string' ? s.content : '',
+            }))
+        : [],
       citations: allCitations,
-      confidence: Math.max(0, Math.min(1, parsed.confidence ?? 0.5)),
+      confidence,
       generatedAt: new Date().toISOString(),
     },
     usage,

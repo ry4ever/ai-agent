@@ -85,6 +85,8 @@ export interface EndpointPerformance {
   revenue_share_pct: number | null;
 }
 
+export type AgentRetentionStatus = 'active' | 'at_risk' | 'churned' | 'single_call';
+
 export interface TopAgentSummary {
   agent_address: string;
   total_usdc: number;
@@ -96,6 +98,49 @@ export interface TopAgentSummary {
   primary_rail: BillingRail;
   first_seen: string;
   last_seen: string;
+  days_since_last_seen?: number | null;
+  is_repeat?: boolean;
+  retention_status?: AgentRetentionStatus;
+}
+
+/**
+ * Classifies a paying agent's weekly retention health so the Admin Hub can
+ * surface churn risk among high-spend wallets:
+ * - active: seen within the last 7 days
+ * - at_risk: repeat buyer quiet for 8–21 days
+ * - churned: repeat buyer quiet for >21 days
+ * - single_call: one-call wallet quiet for >7 days (never returned)
+ */
+export function classifyAgentRetention(params: {
+  total_requests: number;
+  last_seen: string;
+  now?: Date;
+}): {
+  days_since_last_seen: number | null;
+  is_repeat: boolean;
+  retention_status: AgentRetentionStatus;
+} {
+  const nowMs = (params.now ?? new Date()).getTime();
+  const lastMs = params.last_seen ? Date.parse(params.last_seen) : NaN;
+  const daysSince = Number.isFinite(lastMs)
+    ? Math.max(0, Math.round(((nowMs - lastMs) / 86_400_000) * 10) / 10)
+    : null;
+  const isRepeat = params.total_requests > 1;
+
+  let retentionStatus: AgentRetentionStatus;
+  if (daysSince === null || daysSince > 21) {
+    retentionStatus = isRepeat ? 'churned' : 'single_call';
+  } else if (daysSince > 7) {
+    retentionStatus = isRepeat ? 'at_risk' : 'single_call';
+  } else {
+    retentionStatus = 'active';
+  }
+
+  return {
+    days_since_last_seen: daysSince,
+    is_repeat: isRepeat,
+    retention_status: retentionStatus,
+  };
 }
 
 export interface CostProviderSummary {
@@ -537,17 +582,25 @@ export async function getAdminReport(days = 30): Promise<AdminReport> {
   const topAgents: TopAgentSummary[] = topAgentsRes.rows.map((r) => {
     const rev = parseFloat(r.total_usdc) || 0;
     const cost = parseFloat(r.est_cost_usd) || 0;
+    const totalRequests = parseInt(r.total_requests, 10) || 0;
+    const lastSeen = r.last_seen ? new Date(r.last_seen).toISOString() : '';
+    const retention = classifyAgentRetention({
+      total_requests: totalRequests,
+      last_seen: lastSeen,
+      now,
+    });
     return {
       agent_address: r.agent_address,
       total_usdc: roundUsd(rev),
       est_cost_usd: roundUsd(cost),
       net_profit_usd: roundUsd(rev - cost),
-      total_requests: parseInt(r.total_requests, 10) || 0,
+      total_requests: totalRequests,
       distinct_endpoints: parseInt(r.distinct_endpoints, 10) || 0,
       favorite_endpoint: r.favorite_endpoint ?? '',
       primary_rail: r.primary_rail === 'zeroclick' ? 'zeroclick' : 'x402',
       first_seen: r.first_seen ? new Date(r.first_seen).toISOString() : '',
-      last_seen: r.last_seen ? new Date(r.last_seen).toISOString() : '',
+      last_seen: lastSeen,
+      ...retention,
     };
   });
 
