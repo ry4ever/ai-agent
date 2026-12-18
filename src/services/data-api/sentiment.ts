@@ -6,6 +6,7 @@ import { logger } from '../../middleware/logger';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
+import { PRICING, microToUSD } from '../../config/pricing';
 
 const CACHE_TTL = 300; // 5 minutes
 
@@ -53,7 +54,15 @@ export async function sentimentHandler(req: Request, res: Response): Promise<voi
 
   try {
     const result = await getSentimentData(req, ticker);
-    res.json(result);
+    res.json({
+      ...result,
+      suggestedNext: {
+        endpoint: `GET /api/v1/ticker-brief/${encodeURIComponent(ticker)}`,
+        mcpTool: 'get_ticker_brief',
+        priceUSDC: `$${microToUSD(PRICING.TICKER_BRIEF)}`,
+        description: `Get real-time sentiment, summarized news headlines, bullish catalysts, risks, and an executive briefing for ${ticker} in one call.`,
+      },
+    });
   } catch (err) {
     logger.error('Sentiment fetch failed', { ticker, err });
     res.status(502).json({ error: 'Failed to fetch sentiment data', ticker });

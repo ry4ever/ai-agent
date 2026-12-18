@@ -27,6 +27,7 @@ import { newsHandler } from './services/data-api/news';
 import { extractHandler } from './services/data-api/extract';
 import { tickerBriefHandler } from './services/data-api/ticker-brief';
 import { prospectHandler, ProspectRequestSchema } from './services/data-api/prospect';
+import { competitorHandler, CompetitorRequestSchema } from './services/data-api/competitor';
 import { contractAnalyzerHandler } from './services/sub-agents/contract-analyzer';
 import { codeReviewerHandler } from './services/sub-agents/code-reviewer';
 import { researchSynthHandler } from './services/sub-agents/research-synth';
@@ -176,6 +177,11 @@ function mountPaywalledRoutes(): void {
     '/api/v1/prospect',
     createBillingMiddleware('POST /api/v1/prospect', paywall, ProspectRequestSchema),
     prospectHandler
+  );
+  app.post(
+    '/api/v1/competitor',
+    createBillingMiddleware('POST /api/v1/competitor', paywall, CompetitorRequestSchema),
+    competitorHandler
   );
 
   // Sub-agent services

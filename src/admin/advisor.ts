@@ -62,7 +62,7 @@ Your job is to inspect live platform telemetry (revenue, LLM/API costs, gross ma
 
 Rules:
 - Ground every finding and proposal rationale in the exact numbers from the telemetry JSON provided.
-- Tailor action steps specifically to this platform's real architecture (its 10 endpoints, pricing config, Gemini 2.5 Flash / Flash-Lite model tiers, Redis caching, x402 Bazaar, ZeroClick billing, and MCP server tools).
+- Tailor action steps specifically to this platform's real architecture (its live endpoints, pricing config, Gemini 2.5 Flash / Flash-Lite model tiers, Redis caching, x402 Bazaar, ZeroClick billing, and MCP server tools).
 - Avoid repeating proposals that were already implemented or dismissed unless telemetry shows a clear new opportunity.
 - Be realistic with projected upside percentages and impact estimates.
 - Return STRICT valid JSON matching the exact requested schema — no prose outside JSON.`;
@@ -169,7 +169,10 @@ export function buildHeuristicProposal(report: AdminReport, focus?: string): Adv
     (e) => e.margin_pct !== null && e.margin_pct < 60
   );
   const compositeEndpoints = endpoints.filter(
-    (e) => e.endpoint === '/api/v1/ticker-brief' || e.endpoint === '/api/v1/prospect'
+    (e) =>
+      e.endpoint === '/api/v1/ticker-brief' ||
+      e.endpoint === '/api/v1/prospect' ||
+      e.endpoint === '/api/v1/competitor'
   );
   const compositeRequests = compositeEndpoints.reduce((s, e) => s + e.total_requests, 0);
 
@@ -186,7 +189,7 @@ export function buildHeuristicProposal(report: AdminReport, focus?: string): Adv
 
   if (kpis.avg_order_value_usd !== null) {
     findings.push(
-      `Average order value (AOV) is $${kpis.avg_order_value_usd.toFixed(4)} per call; composite endpoints (/api/v1/ticker-brief, /api/v1/prospect) accounted for ${compositeRequests} calls.`
+      `Average order value (AOV) is $${kpis.avg_order_value_usd.toFixed(4)} per call; composite endpoints (/api/v1/ticker-brief, /api/v1/prospect, /api/v1/competitor) accounted for ${compositeRequests} calls.`
     );
   }
 
@@ -307,7 +310,7 @@ export function buildHeuristicProposal(report: AdminReport, focus?: string): Adv
     action_steps: [
       weakRail === 'zeroclick'
         ? 'Verify ZEROCLICK_SIGNING_SECRET, ZEROCLICK_USAGE_READ_KEY, and ZEROCLICK_USAGE_WRITE_KEY are set in production.'
-        : 'Run `npm run is-listed` and confirm all 10 endpoints are indexed on x402 Bazaar and Smithery MCP.',
+        : `Run \`npm run is-listed\` and confirm all ${endpoints.length} endpoints are indexed on x402 Bazaar and Smithery MCP.`,
       'Publish high-intent example prompts and schemas in /.well-known/x402, /openapi.json, and /llms.txt.',
       'Seed one verified mainnet transaction per zero-traffic endpoint so indexers rank all services as active.',
     ],

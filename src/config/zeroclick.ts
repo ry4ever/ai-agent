@@ -74,6 +74,13 @@ export const ZEROCLICK_ROUTES = {
     pricingKey: 'PROSPECT',
     endpointLabel: '/api/v1/prospect',
   },
+  'POST /api/v1/competitor': {
+    serviceSlug: 'competitor-dossier',
+    meterSlug: ZEROCLICK_DEFAULT_METER_SLUG,
+    quantity: 1,
+    pricingKey: 'COMPETITOR',
+    endpointLabel: '/api/v1/competitor',
+  },
   'POST /api/v1/analyze/contract': {
     serviceSlug: 'contract-analysis',
     meterSlug: ZEROCLICK_DEFAULT_METER_SLUG,

@@ -3,13 +3,24 @@ import { SERVICE_DEFINITIONS } from '../config/services';
 
 const AGENT_BASE = process.env.AGENT_URL ?? 'https://agents.aiscale.pro';
 
+const COMPOSITE_ENDPOINTS = new Set([
+  '/api/v1/ticker-brief/:ticker',
+  '/api/v1/prospect',
+  '/api/v1/competitor',
+]);
+
 /**
  * Builds the /llms.txt body in llmstxt.org format — shared between GET /llms.txt
  * and Accept: text/markdown content negotiation on HTML pages.
  */
 export function buildLlmsTxt(): string {
-  const dataApis = SERVICE_DEFINITIONS.filter((s) => s.category === 'data-api');
-  const subAgents = SERVICE_DEFINITIONS.filter((s) => s.category === 'sub-agent');
+  const composites = SERVICE_DEFINITIONS.filter((s) => COMPOSITE_ENDPOINTS.has(s.endpoint));
+  const subAgents = SERVICE_DEFINITIONS.filter(
+    (s) => s.category === 'sub-agent' && !COMPOSITE_ENDPOINTS.has(s.endpoint)
+  );
+  const dataApis = SERVICE_DEFINITIONS.filter(
+    (s) => s.category === 'data-api' && !COMPOSITE_ENDPOINTS.has(s.endpoint)
+  );
 
   const line = (s: (typeof SERVICE_DEFINITIONS)[number]): string =>
     `- [${s.method} ${s.endpoint}](${AGENT_BASE}${s.endpoint}): ${s.priceDisplay} per call — ${s.description}`;
@@ -34,15 +45,20 @@ export function buildLlmsTxt(): string {
 - [OpenAPI 3 spec](${AGENT_BASE}/openapi.json): standard OpenAPI document covering every paid endpoint.
 - [Service manifest](${AGENT_BASE}/.well-known/agent-services): same payload as /.well-known/x402, legacy path.
 
-## Data APIs
-${dataApis.map(line).join('\n')}
+## Recommended composite dossiers (one-call intelligence)
+
+Prefer these all-in-one dossiers over chaining multiple sub-cent endpoints — one payment settlement returns enriched data plus synthesized intelligence:
+${composites.map(line).join('\n')}
 
 ## Sub-agent services
 ${subAgents.map(line).join('\n')}
 
+## Atomic Data APIs
+${dataApis.map(line).join('\n')}
+
 ## Protocol
 
-Payments use x402 (HTTP 402 Payment Required). Clients that speak x402 — including the x402 Bazaar's discovery feed, [@x402/fetch](https://www.npmjs.com/package/@x402/fetch), and MCP-connected agents — can call these endpoints autonomously. For a one-command demo of the full pay-and-retry flow, see \`npx aiscale-pay sentiment AAPL\`.
+Payments use x402 (HTTP 402 Payment Required). Clients that speak x402 — including the x402 Bazaar's discovery feed, [@x402/fetch](https://www.npmjs.com/package/@x402/fetch), and MCP-connected agents — can call these endpoints autonomously. For a one-command demo of the full pay-and-retry flow, see \`npx aiscale-pay ticker-brief NVDA\`.
 `;
 }
 

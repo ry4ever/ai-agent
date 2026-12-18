@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Request, Response } from 'express';
 import { ProspectRequestSchema, extractBusinessDomain, prospectHandler } from '../src/services/data-api/prospect';
 import { tickerBriefHandler } from '../src/services/data-api/ticker-brief';
+import { CompetitorRequestSchema, competitorHandler } from '../src/services/data-api/competitor';
+import { extractUrlData } from '../src/services/data-api/extract';
 
 vi.mock('../src/utils/cache', () => ({
   hashCacheKey: vi.fn((prefix: string, payload: unknown) => `${prefix}:${JSON.stringify(payload)}`),
@@ -64,6 +66,18 @@ vi.mock('../src/services/data-api/company', () => ({
     socialLinks: { twitter: 'https://x.com/stripe' },
     techStack: ['React', 'Ruby', 'Go'],
     cachedAt: '2026-12-15T00:00:00.000Z',
+  })),
+}));
+
+vi.mock('../src/services/data-api/extract', () => ({
+  extractUrlData: vi.fn(async (_req: Request, url: string) => ({
+    url,
+    title: 'Stripe Pricing',
+    entities: [{ name: 'card_fee', type: 'number', value: '2.9% + 30¢' }],
+    facts: ['Standard pricing is 2.9% + 30¢ per successful card charge', 'Custom enterprise volume plans available'],
+    tables: [],
+    wordCount: 420,
+    extractedAt: '2026-12-18T00:00:00.000Z',
   })),
 }));
 
@@ -157,5 +171,86 @@ describe('POST /api/v1/prospect', () => {
     expect(body.dossier.suggestedSubjectLine).toContain('Stripe');
     expect(body.dossier.personalizationHooks.length).toBeGreaterThan(0);
     expect(body.dossier.qualificationScore).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('POST /api/v1/competitor', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('validates domain and optional fields', () => {
+    expect(CompetitorRequestSchema.safeParse({}).success).toBe(false);
+    expect(CompetitorRequestSchema.safeParse({ domain: 'invalid domain!' }).success).toBe(false);
+    expect(CompetitorRequestSchema.safeParse({ domain: 'stripe.com' }).success).toBe(true);
+    expect(
+      CompetitorRequestSchema.safeParse({
+        domain: 'stripe.com',
+        focusUrl: 'https://stripe.com/pricing',
+        yourProduct: 'x402 agent micropayments',
+      }).success
+    ).toBe(true);
+  });
+
+  it('rejects invalid domain with 400', async () => {
+    const req = { body: { domain: 'not a valid domain' } } as unknown as Request;
+    const res = mockRes();
+    await competitorHandler(req, res);
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('composes company, extracted pricing page, recent news, and competitor dossier', async () => {
+    const req = {
+      body: { domain: 'stripe.com', yourProduct: 'Sub-cent USDC micropayments for AI agents' },
+    } as unknown as Request;
+    const res = mockRes();
+    await competitorHandler(req, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({
+      domain: 'stripe.com',
+      company: { domain: 'stripe.com', name: 'Stripe', industry: 'Financial Technology' },
+      extractedPage: { url: 'https://stripe.com/pricing', title: 'Stripe Pricing' },
+    });
+    const body = res.body as {
+      recentNews: unknown[];
+      dossier: {
+        executiveSummary: string;
+        pricingSignals: string[];
+        strengths: string[];
+        opportunitiesToWin: string[];
+        recentMoves: string[];
+        battlecardTalkingPoints: string[];
+        threatLevel: string;
+      };
+    };
+    expect(body.recentNews).toHaveLength(1);
+    expect(body.dossier.pricingSignals.length).toBeGreaterThan(0);
+    expect(body.dossier.strengths.length).toBeGreaterThan(0);
+    expect(body.dossier.opportunitiesToWin.length).toBeGreaterThan(0);
+    expect(body.dossier.recentMoves.length).toBeGreaterThan(0);
+    expect(body.dossier.battlecardTalkingPoints.length).toBeGreaterThan(0);
+    expect(['low', 'medium', 'high']).toContain(body.dossier.threatLevel);
+  });
+
+  it('falls back to homepage extraction when /pricing fails', async () => {
+    const mockedExtract = vi.mocked(extractUrlData);
+    mockedExtract
+      .mockRejectedValueOnce(new Error('Target URL returned HTTP 404'))
+      .mockResolvedValueOnce({
+        url: 'https://acme.io',
+        title: 'Acme Home',
+        entities: [],
+        facts: ['Acme offers enterprise workflow automation plans'],
+        tables: [],
+        wordCount: 200,
+        extractedAt: '2026-12-18T00:00:00.000Z',
+      });
+
+    const req = { body: { domain: 'acme.io' } } as unknown as Request;
+    const res = mockRes();
+    await competitorHandler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(mockedExtract).toHaveBeenNthCalledWith(1, req, 'https://acme.io/pricing');
+    expect(mockedExtract).toHaveBeenNthCalledWith(2, req, 'https://acme.io');
+    expect((res.body as { extractedPage: { url: string } }).extractedPage.url).toBe('https://acme.io');
   });
 });

@@ -274,6 +274,51 @@ export const routeConfigs: Record<string, RouteConfig> = {
     },
   }),
 
+  'POST /api/v1/competitor': buildRouteConfig({
+    pricingKey: 'COMPETITOR',
+    description:
+      'AiScale Competitor Intelligence Dossier: Complete competitive battlecard for any company domain — combines company enrichment, pricing/product page extraction, recent news, SWOT analysis, positioning, and win talking points.',
+    input: {
+      method: 'POST',
+      resource: '/api/v1/competitor',
+      body: {
+        domain: 'stripe.com',
+        focusUrl: 'https://stripe.com/pricing',
+        yourProduct: 'Usage-based x402 API billing for autonomous AI agents',
+      },
+      schema: {
+        type: 'object',
+        properties: {
+          domain: { type: 'string', description: 'Competitor website domain without scheme, e.g. stripe.com' },
+          focusUrl: { type: 'string', description: 'Optional specific page URL (e.g. pricing or product page) to extract; defaults to https://<domain>/pricing with homepage fallback' },
+          yourProduct: { type: 'string', description: 'Optional brief description of your own product for tailored battlecard positioning (max 400 chars)' },
+        },
+        required: ['domain'],
+      },
+    },
+    output: {
+      example: {
+        domain: 'stripe.com',
+        company: { domain: 'stripe.com', name: 'Stripe', industry: 'Financial Technology', techStack: ['React', 'Ruby', 'Go'] },
+        extractedPage: { url: 'https://stripe.com/pricing', title: 'Stripe Pricing', entities: [], facts: ['2.9% + 30¢ per successful card charge'], tables: [], wordCount: 940 },
+        recentNews: [{ title: 'Stripe expands global billing', source: 'Reuters', summary: '...' }],
+        dossier: {
+          executiveSummary: 'Stripe leads developer-first payment infrastructure with transparent card pricing...',
+          positioning: 'Enterprise-grade programmable financial infrastructure',
+          targetAudience: 'SaaS, marketplaces, and enterprise engineering teams',
+          pricingSignals: ['2.9% + 30¢ standard card processing', 'Custom enterprise volume pricing'],
+          strengths: ['Deep developer ecosystem', 'Global payment rail coverage'],
+          weaknesses: ['Card fee floors make sub-cent micropayments uneconomical'],
+          opportunitiesToWin: ['Lead with zero-account x402 USDC micropayments for AI agents'],
+          recentMoves: ['Expanded usage-based billing tooling'],
+          battlecardTalkingPoints: ['Highlight sub-cent settlement with no API key onboarding'],
+          threatLevel: 'high',
+        },
+        generatedAt: '2026-12-18T00:00:00Z',
+      },
+    },
+  }),
+
   // ── SUB-AGENT ENDPOINTS ──
   'POST /api/v1/analyze/contract': buildRouteConfig({
     pricingKey: 'CONTRACT_ANALYZER',

@@ -7,6 +7,7 @@ import { safeFetch } from '../../utils/ssrf-guard';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
+import { PRICING, microToUSD } from '../../config/pricing';
 
 const CACHE_TTL = 86400; // 24 hours
 
@@ -58,7 +59,25 @@ export async function companyHandler(req: Request, res: Response): Promise<void>
 
   try {
     const result = await getCompanyData(req, domain);
-    res.json(result);
+    res.json({
+      ...result,
+      suggestedNext: [
+        {
+          endpoint: 'POST /api/v1/prospect',
+          mcpTool: 'build_prospect_dossier',
+          priceUSDC: `$${microToUSD(PRICING.PROSPECT)}`,
+          description: `Build a B2B sales prospect dossier for ${domain} combining contact enrichment, company profile, recent news, pain points, and a ready-to-send outreach opener.`,
+          exampleBody: { domain },
+        },
+        {
+          endpoint: 'POST /api/v1/competitor',
+          mcpTool: 'build_competitor_dossier',
+          priceUSDC: `$${microToUSD(PRICING.COMPETITOR)}`,
+          description: `Build a Competitor Intelligence Dossier for ${domain} combining company profile, pricing/product page extraction, recent news, SWOT analysis, and battlecard talking points.`,
+          exampleBody: { domain },
+        },
+      ],
+    });
   } catch (err) {
     logger.error('Company profile fetch failed', { domain, err });
     res.status(502).json({ error: 'Failed to fetch company profile', domain });

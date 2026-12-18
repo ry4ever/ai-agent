@@ -18,13 +18,13 @@ export const ExtractRequestSchema = z.object({
   message: 'Either "url" or "html" must be provided',
 });
 
-interface ExtractedEntity {
+export interface ExtractedEntity {
   name: string;
   type: string;
   value: string;
 }
 
-interface ExtractResult {
+export interface ExtractResult {
   url: string;
   title: string;
   entities: ExtractedEntity[];
@@ -32,6 +32,38 @@ interface ExtractResult {
   tables: Record<string, string>[][];
   wordCount: number;
   extractedAt: string;
+}
+
+/**
+ * Reusable helper for composite endpoints (e.g. /api/v1/competitor) to fetch
+ * and extract structured data from a public URL using the same SSRF guard,
+ * cheerio + Gemini pipeline, and Redis cache as POST /api/v1/extract.
+ */
+export async function extractUrlData(req: Request, url: string): Promise<ExtractResult> {
+  const cacheKey = hashCacheKey('extract', { url, html: null });
+  const cached = await getCachedJson<ExtractResult>(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const resp = await safeFetch(url, {
+    timeout: 15000,
+    maxRedirects: 5,
+    responseType: 'text',
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (compatible; AgentBot/1.0)',
+      Accept: 'text/html,application/xhtml+xml,*/*',
+    },
+    validateStatus: () => true,
+  });
+
+  if (resp.status >= 400) {
+    throw new Error(`Target URL returned HTTP ${resp.status}`);
+  }
+
+  const result = await extractStructuredData(req, url, resp.data as string);
+  await setCachedJson(cacheKey, CACHE_TTL, result);
+  return result;
 }
 
 export async function extractHandler(req: Request, res: Response): Promise<void> {

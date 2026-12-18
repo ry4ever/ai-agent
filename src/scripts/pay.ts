@@ -80,6 +80,13 @@ const SERVICES: Record<string, ServiceDef> = {
     argName: 'email-or-domain',
     description: 'B2B prospect dossier from email or domain',
   },
+  competitor: {
+    method: 'POST',
+    path: () => '/api/v1/competitor',
+    price: '$0.10',
+    argName: 'domain',
+    description: 'Competitor intelligence dossier & battlecard from domain',
+  },
   contract: {
     method: 'POST',
     path: () => '/api/v1/analyze/contract',
@@ -119,6 +126,7 @@ function showHelp(): void {
     extract   <url>        Data extraction ($0.004)    e.g: https://example.com
     ticker-brief <ticker>  Composite ticker brief ($0.02) e.g: NVDA
     prospect <email|domain> B2B prospect dossier ($0.05)  e.g: jane@stripe.com
+    competitor <domain>     Competitor dossier ($0.10)    e.g: stripe.com
     contract  [text|--file|--url]  Contract analysis ($0.10)
     code      [code|--file]        Code review ($0.05)
     research  <question>    Research brief ($0.15)
@@ -283,6 +291,9 @@ async function main(): Promise<void> {
     } else if (serviceName === 'prospect') {
       if (argValue.includes('@')) body.email = argValue;
       else body.domain = argValue;
+    } else if (serviceName === 'competitor') {
+      body.domain = argValue;
+      if (urlArg) body.focusUrl = urlArg;
     }
 
     await makeCall('POST', svc.path(''), body);

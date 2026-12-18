@@ -169,6 +169,14 @@ async function callTool(
         });
         break;
       }
+      case 'build_competitor_dossier': {
+        response = await apiPost('/api/v1/competitor', {
+          domain: args.domain,
+          focusUrl: args.focusUrl,
+          yourProduct: args.yourProduct,
+        });
+        break;
+      }
       case 'list_services': {
         response = await apiGet('/.well-known/agent-services');
         break;

@@ -14,6 +14,9 @@
  *   3. Keywords users search on (ticker, lead, contract, OWASP, …) baked in.
  *   4. Short price tag at the end.
  *
+ * High-value composite dossiers are listed first so agent routers prefer
+ * one-shot synthesized intelligence over chaining multiple atomic lookups.
+ *
  * Tool names, `required` fields, and parameter shapes are stable — any rename
  * is a breaking change for existing clients.
  */
@@ -21,98 +24,106 @@ import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 
 export const MCP_TOOLS: Tool[] = [
   {
-    name: 'get_sentiment',
+    name: 'get_ticker_brief',
     description:
-      'Market sentiment for a stock, crypto, or ETF ticker, aggregated from recent news articles and social-media mentions. ' +
-      'Returns a signed score from -1 (bearish) to +1 (bullish), a human-readable label, mention volume, and source count. ' +
-      'Call before placing a trade, when summarising a portfolio, or when the user asks "what are people saying about X". ' +
-      'Costs ~$0.002 USDC per call (paid automatically if MCP_PRIVATE_KEY is set).',
+      'RECOMMENDED one-shot market intelligence brief for a stock, ETF, or crypto ticker: combines real-time sentiment scoring, top summarized news headlines, key bullish catalysts, risks, and a concise executive summary in a single call. ' +
+      'Prefer this over chaining separate get_sentiment + get_news_summary calls whenever the user asks for a stock/ticker update, pre-trade briefing, or "give me the latest on NVDA/AAPL/TSLA". ' +
+      'Costs ~$0.02 USDC per call (paid automatically if MCP_PRIVATE_KEY is set).',
     inputSchema: {
       type: 'object' as const,
       properties: {
         ticker: {
           type: 'string',
-          description:
-            'Stock, crypto, or ETF ticker (case-insensitive). Examples: "AAPL", "TSLA", "NVDA", "BTC", "ETH", "SPY", "QQQ".',
+          description: 'Stock, crypto, or ETF ticker (case-insensitive). Examples: "NVDA", "AAPL", "TSLA", "BTC".',
         },
       },
       required: ['ticker'],
     },
   },
   {
-    name: 'get_company_profile',
+    name: 'build_prospect_dossier',
     description:
-      'Enriched company profile from a website domain: legal name, industry, headcount, founding year, HQ location, social links, and detected tech stack. ' +
-      'Call to qualify a lead, prepare a sales pitch, add structured context about any company before further analysis, or verify a prospect is real. ' +
-      'Costs ~$0.005 USDC per call.',
+      'RECOMMENDED one-shot B2B sales prospect dossier from an email and/or company domain: combines contact enrichment, company profile, tech stack, recent company news, likely pain points, personalization hooks, a suggested subject line, and an outreach opener in a single call. ' +
+      'Prefer this over chaining separate enrich_email + get_company_profile + get_news_summary calls when qualifying a B2B lead, preparing for a sales call, or personalizing cold outreach. ' +
+      'Costs ~$0.05 USDC per dossier.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        email: {
+          type: 'string',
+          description: 'Prospect email address (provide email and/or domain). Example: "jane@stripe.com".',
+        },
+        domain: {
+          type: 'string',
+          description: 'Company website domain without scheme. Example: "stripe.com". Optional if business email is given.',
+        },
+        name: {
+          type: 'string',
+          description: 'Optional prospect name hint.',
+        },
+        role: {
+          type: 'string',
+          description: 'Optional prospect role/title hint.',
+        },
+        goal: {
+          type: 'string',
+          description: 'Optional outreach goal or product pitch context (up to 400 chars).',
+        },
+      },
+    },
+  },
+  {
+    name: 'build_competitor_dossier',
+    description:
+      'RECOMMENDED one-shot Competitor Intelligence Dossier and sales battlecard for any company domain: combines company enrichment, pricing/product web page extraction, recent news, SWOT analysis (strengths, weaknesses, opportunities to win), positioning, pricing signals, threat level, and head-to-head talking points in a single call. ' +
+      'Prefer this over chaining separate get_company_profile + extract_structured_data + get_news_summary calls for competitive analysis, battlecards, market positioning, or pricing teardowns. ' +
+      'Costs ~$0.10 USDC per dossier.',
     inputSchema: {
       type: 'object' as const,
       properties: {
         domain: {
           type: 'string',
+          description: 'Competitor website domain without scheme or www. Examples: "stripe.com", "openai.com", "linear.app".',
+        },
+        focusUrl: {
+          type: 'string',
           description:
-            'Company website domain, no scheme and no www. Examples: "stripe.com", "openai.com", "anthropic.com".',
+            'Optional specific public URL (e.g. pricing or product page) to extract. Defaults to https://<domain>/pricing with homepage fallback.',
+        },
+        yourProduct: {
+          type: 'string',
+          description:
+            'Optional brief description of your own product or positioning (up to 400 chars) to tailor battlecard talking points and opportunities to win.',
         },
       },
       required: ['domain'],
     },
   },
   {
-    name: 'enrich_email',
+    name: 'synthesize_research',
     description:
-      "Person lookup from an email address: full name, employer, job title, LinkedIn URL, and a confidence score. " +
-      "Call to personalise outreach, verify a lead's identity before replying, or disambiguate a generic first name on a thread. " +
-      'Costs ~$0.008 USDC per call.',
+      'Multi-source research brief for any question. ' +
+      'Searches across web sources, cross-references findings, and returns an executive summary, key claims with citations, grouped sections, and a confidence score 0–1. ' +
+      'Choose depth: "quick" for a one-paragraph briefing, "standard" for a full report, "deep" for 10+ sources with contradictions surfaced. ' +
+      'Call for market research, competitive analysis, due-diligence summaries, policy briefings, or any open-ended "tell me about X" question that would otherwise take a human an hour to Google. ' +
+      'Costs ~$0.15 USDC per brief.',
     inputSchema: {
       type: 'object' as const,
       properties: {
-        email: {
-          type: 'string',
-          description: 'Valid email address, lowercased. Examples: "patrick@stripe.com", "sam@openai.com".',
-        },
-      },
-      required: ['email'],
-    },
-  },
-  {
-    name: 'get_news_summary',
-    description:
-      'Recent-news digest for any topic, keyword, or company. ' +
-      'Returns titled items with source, URL, relevance score, and a 1–2 sentence takeaway. ' +
-      "Call for daily briefings, event monitoring, competitive intel, due diligence, or when the user asks \"what's happening with X right now\" or \"any news on Y\". " +
-      'Costs ~$0.003 USDC per call.',
-    inputSchema: {
-      type: 'object' as const,
-      properties: {
-        query: {
+        question: {
           type: 'string',
           description:
-            'Topic, company, person, event, or keyword to search for. Examples: "AI agents", "Base L2", "OpenAI governance", "SEC crypto enforcement".',
+            'The research question in natural language, 10–500 characters. Phrase it as a question (e.g. "What is the current adoption of x402 micropayments on Base?") rather than a keyword list.',
+        },
+        depth: {
+          type: 'string',
+          enum: ['quick', 'standard', 'deep'],
+          description:
+            'Research depth: "quick" (3–5 sources, ~15s), "standard" (balanced, default), "deep" (10+ sources, ~60s, surfaces contradictions).',
+          default: 'standard',
         },
       },
-      required: ['query'],
-    },
-  },
-  {
-    name: 'extract_structured_data',
-    description:
-      'Scrape and extract structured JSON from any web page (or raw HTML): named entities, key facts, tables, and metadata. ' +
-      'Call when the user shares a URL and expects data back as rows or objects, when ingesting a webpage without writing a custom scraper, or to pull structured facts from a documentation page before answering. ' +
-      'Costs ~$0.004 USDC per call.',
-    inputSchema: {
-      type: 'object' as const,
-      properties: {
-        url: {
-          type: 'string',
-          description:
-            'Fully-qualified URL to fetch. Must be publicly accessible (private IPs are blocked for security). Example: "https://example.com/pricing".',
-        },
-        html: {
-          type: 'string',
-          description:
-            'Raw HTML string to parse instead of fetching a URL. Use when you already have the HTML (e.g. from a browser automation step).',
-        },
-      },
+      required: ['question'],
     },
   },
   {
@@ -174,77 +185,96 @@ export const MCP_TOOLS: Tool[] = [
     },
   },
   {
-    name: 'synthesize_research',
+    name: 'get_sentiment',
     description:
-      'Multi-source research brief for any question. ' +
-      'Searches across web sources, cross-references findings, and returns an executive summary, key claims with citations, grouped sections, and a confidence score 0–1. ' +
-      'Choose depth: "quick" for a one-paragraph briefing, "standard" for a full report, "deep" for 10+ sources with contradictions surfaced. ' +
-      'Call for market research, competitive analysis, due-diligence summaries, policy briefings, or any open-ended "tell me about X" question that would otherwise take a human an hour to Google. ' +
-      'Costs ~$0.15 USDC per brief.',
-    inputSchema: {
-      type: 'object' as const,
-      properties: {
-        question: {
-          type: 'string',
-          description:
-            'The research question in natural language, 10–500 characters. Phrase it as a question (e.g. "What is the current adoption of x402 micropayments on Base?") rather than a keyword list.',
-        },
-        depth: {
-          type: 'string',
-          enum: ['quick', 'standard', 'deep'],
-          description:
-            'Research depth: "quick" (3–5 sources, ~15s), "standard" (balanced, default), "deep" (10+ sources, ~60s, surfaces contradictions).',
-          default: 'standard',
-        },
-      },
-      required: ['question'],
-    },
-  },
-  {
-    name: 'get_ticker_brief',
-    description:
-      'All-in-one market intelligence brief for a stock, ETF, or crypto ticker: combines real-time sentiment scoring, top summarized news headlines, key bullish catalysts, risks, and a concise executive summary. ' +
-      'Call when the user asks for a full stock/ticker update, pre-trade briefing, or "give me the latest on NVDA/AAPL/TSLA" instead of chaining separate sentiment and news calls. ' +
-      'Costs ~$0.02 USDC per call.',
+      'Raw market sentiment score for a stock, crypto, or ETF ticker, aggregated from recent news articles and social-media mentions. ' +
+      'Returns a signed score from -1 (bearish) to +1 (bullish), a human-readable label, mention volume, and source count. ' +
+      'Use only when you need the bare numeric score; for sentiment + news + catalysts + risks + executive briefing in one call, prefer `get_ticker_brief`. ' +
+      'Costs ~$0.002 USDC per call (paid automatically if MCP_PRIVATE_KEY is set).',
     inputSchema: {
       type: 'object' as const,
       properties: {
         ticker: {
           type: 'string',
-          description: 'Stock, crypto, or ETF ticker (case-insensitive). Examples: "NVDA", "AAPL", "TSLA", "BTC".',
+          description:
+            'Stock, crypto, or ETF ticker (case-insensitive). Examples: "AAPL", "TSLA", "NVDA", "BTC", "ETH", "SPY", "QQQ".',
         },
       },
       required: ['ticker'],
     },
   },
   {
-    name: 'build_prospect_dossier',
+    name: 'get_company_profile',
     description:
-      'Complete B2B sales prospect dossier from an email and/or company domain: combines contact enrichment, company profile, tech stack, recent company news, likely pain points, personalization hooks, a suggested subject line, and an outreach opener. ' +
-      'Call when qualifying a B2B lead, preparing for a sales call, or personalizing cold outreach. ' +
-      'Costs ~$0.05 USDC per dossier.',
+      'Basic company profile from a website domain: legal name, industry, headcount, founding year, HQ location, social links, and detected tech stack. ' +
+      'Use for lightweight firmographic lookup; for B2B outreach dossiers prefer `build_prospect_dossier`, or for SWOT/pricing battlecards prefer `build_competitor_dossier`. ' +
+      'Costs ~$0.005 USDC per call.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        domain: {
+          type: 'string',
+          description:
+            'Company website domain, no scheme and no www. Examples: "stripe.com", "openai.com", "anthropic.com".',
+        },
+      },
+      required: ['domain'],
+    },
+  },
+  {
+    name: 'enrich_email',
+    description:
+      'Person lookup from an email address: full name, employer, job title, LinkedIn URL, and a confidence score. ' +
+      'Use for bare contact lookup; for full lead + company + recent news + outreach opener in one call, prefer `build_prospect_dossier`. ' +
+      'Costs ~$0.008 USDC per call.',
     inputSchema: {
       type: 'object' as const,
       properties: {
         email: {
           type: 'string',
-          description: 'Prospect email address (provide email and/or domain). Example: "jane@stripe.com".',
+          description: 'Valid email address, lowercased. Examples: "patrick@stripe.com", "sam@openai.com".',
         },
-        domain: {
+      },
+      required: ['email'],
+    },
+  },
+  {
+    name: 'get_news_summary',
+    description:
+      'Recent-news digest for any topic, keyword, or company. ' +
+      'Returns titled items with source, URL, relevance score, and a 1–2 sentence takeaway. ' +
+      'For stock/crypto briefings prefer `get_ticker_brief`, and for competitive intel prefer `build_competitor_dossier`. ' +
+      'Costs ~$0.003 USDC per call.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        query: {
           type: 'string',
-          description: 'Company website domain without scheme. Example: "stripe.com". Optional if business email is given.',
+          description:
+            'Topic, company, person, event, or keyword to search for. Examples: "AI agents", "Base L2", "OpenAI governance", "SEC crypto enforcement".',
         },
-        name: {
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'extract_structured_data',
+    description:
+      'Scrape and extract structured JSON from any web page (or raw HTML): named entities, key facts, tables, and metadata. ' +
+      'Call when the user shares a URL and expects data back as rows or objects, when ingesting a webpage without writing a custom scraper, or to pull structured facts from a documentation page before answering. ' +
+      'Costs ~$0.004 USDC per call.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        url: {
           type: 'string',
-          description: 'Optional prospect name hint.',
+          description:
+            'Fully-qualified URL to fetch. Must be publicly accessible (private IPs are blocked for security). Example: "https://example.com/pricing".',
         },
-        role: {
+        html: {
           type: 'string',
-          description: 'Optional prospect role/title hint.',
-        },
-        goal: {
-          type: 'string',
-          description: 'Optional outreach goal or product pitch context (up to 400 chars).',
+          description:
+            'Raw HTML string to parse instead of fetching a URL. Use when you already have the HTML (e.g. from a browser automation step).',
         },
       },
     },

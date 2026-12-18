@@ -142,6 +142,23 @@ export const SERVICE_DEFINITIONS: ServiceDefinition[] = [
     sla: { avgLatencyMs: 4000, uptime: '99.0%' },
   },
   {
+    endpoint: '/api/v1/competitor',
+    method: 'POST',
+    description: 'Competitor Intelligence Dossier: combines company profile, pricing/product web page extraction, recent news, SWOT analysis, positioning, and sales battlecard talking points in one call.',
+    priceUSDC: microToUSD(PRICING.COMPETITOR),
+    priceDisplay: '$0.10',
+    category: 'sub-agent',
+    responseSchema: {
+      domain: 'string',
+      company: 'object | null',
+      extractedPage: '{ url, title, entities, facts, tables, wordCount } | null',
+      recentNews: 'Array<{ title, summary, source, url, publishedAt }>',
+      dossier: '{ executiveSummary, positioning, targetAudience, pricingSignals, strengths, weaknesses, opportunitiesToWin, recentMoves, battlecardTalkingPoints, threatLevel }',
+      generatedAt: 'string (ISO 8601)',
+    },
+    sla: { avgLatencyMs: 5000, uptime: '99.0%' },
+  },
+  {
     endpoint: '/api/v1/analyze/contract',
     method: 'POST',
     description: 'Contract analyzer: accepts PDF URL or raw text, returns structured risk analysis, key terms, red flags, and plain-English summary.',
