@@ -62,10 +62,19 @@ Your job is to inspect live platform telemetry (revenue, LLM/API costs, gross ma
 
 Rules:
 - Ground every finding and proposal rationale in the exact numbers from the telemetry JSON provided.
-- Tailor action steps specifically to this platform's real architecture (its live endpoints, pricing config, Gemini 2.5 Flash / Flash-Lite model tiers, Redis caching, x402 Bazaar, ZeroClick billing, and MCP server tools).
-- Avoid repeating proposals that were already implemented or dismissed unless telemetry shows a clear new opportunity.
+- Tailor action steps specifically to this platform's real architecture (its live endpoints, pricing config, Gemini 2.5 Flash / Flash-Lite model tiers, Redis + L1 caching, x402 Bazaar, ZeroClick billing, and MCP server tools).
+- Do NOT propose features listed in \`already_shipped_capabilities\` or repeat proposals marked \`implemented\` or \`dismissed\` in \`recent_proposals_history\` unless telemetry shows a clear new operational gap.
 - Be realistic with projected upside percentages and impact estimates.
 - Return STRICT valid JSON matching the exact requested schema — no prose outside JSON.`;
+
+const ALREADY_SHIPPED_CAPABILITIES = [
+  'Composite dossiers live: GET /api/v1/ticker-brief/:ticker ($0.02), POST /api/v1/prospect ($0.05), POST /api/v1/competitor ($0.10)',
+  'Composite tools (get_ticker_brief, build_prospect_dossier, build_competitor_dossier) featured at top of MCP_TOOLS and /llms.txt',
+  'Upsell suggestedNext hints live on GET /api/v1/sentiment/:ticker and GET /api/v1/company/:domain',
+  'MCP _meta.nextRecommendedTools workflow chains, read-only annotations, L1 + Redis caching, and deterministic JSON schema guards live',
+  'Admin Hub weekly wallet churn classification (active / at_risk / churned / single_call) live',
+  'x402 Bazaar output schemas aligned with handlers, sharpened MCP tool examples, and landing/README use-case templates live',
+];
 
 function buildAdvisorPrompt(
   report: AdminReport,
@@ -111,6 +120,7 @@ function buildAdvisorPrompt(
       redis_configured: report.platform.redis_configured,
       external_apis: report.platform.external_apis,
     },
+    already_shipped_capabilities: ALREADY_SHIPPED_CAPABILITIES,
     recent_proposals_history: recentProposals,
   };
 
@@ -154,9 +164,14 @@ function stripJsonFences(raw: string): string {
 /**
  * Deterministic data-driven advisor fallback used when GEMINI_API_KEY is absent
  * or an LLM call fails. Inspects the live AdminReport so proposals are still
- * genuinely tailored to real telemetry.
+ * genuinely tailored to real telemetry, and respects recently implemented or
+ * dismissed proposal titles so shipped work is not re-proposed.
  */
-export function buildHeuristicProposal(report: AdminReport, focus?: string): AdvisorOutput {
+export function buildHeuristicProposal(
+  report: AdminReport,
+  focus?: string,
+  recentProposals: Array<{ title: string; category: string; status: string }> = []
+): AdvisorOutput {
   const { kpis, by_rail, endpoints, platform } = report;
   const runRate30d =
     report.window_days > 0
@@ -268,21 +283,21 @@ export function buildHeuristicProposal(report: AdminReport, focus?: string): Adv
 
   // 2. High-AOV composite adoption & pricing mix
   proposals.push({
-    title: 'Shift agent traffic toward high-AOV composite endpoints',
+    title: 'Grow high-AOV composite & sub-agent revenue mix',
     category: 'pricing',
     priority: 'high',
     effort: 'medium',
     expected_impact: '+40–80% lift in Average Order Value (AOV)',
     rationale:
       kpis.avg_order_value_usd !== null && kpis.avg_order_value_usd < 0.02
-        ? `Current AOV is $${kpis.avg_order_value_usd.toFixed(4)}, heavily weighted toward sub-cent data endpoints. Composite services (/api/v1/ticker-brief at $0.02 and /api/v1/prospect at $0.05) yield 5x–15x more revenue per settlement.`
-        : `Composite workflows (/api/v1/ticker-brief at $0.02, /api/v1/prospect at $0.05) and deep sub-agents ($0.05–$0.15) deliver the highest absolute profit per call and only saw ${compositeRequests} calls this window.`,
+        ? `Current AOV is $${kpis.avg_order_value_usd.toFixed(4)}, heavily weighted toward sub-cent data endpoints. Composite services (/api/v1/ticker-brief at $0.02, /api/v1/prospect at $0.05, /api/v1/competitor at $0.10) yield 5x–50x more revenue per settlement.`
+        : `Composite dossiers (/api/v1/ticker-brief at $0.02, /api/v1/prospect at $0.05, /api/v1/competitor at $0.10) and deep sub-agents ($0.05–$0.15) deliver the highest absolute profit per call and saw ${compositeRequests} calls this window.`,
     action_steps: [
-      'Feature get_ticker_brief and build_prospect_dossier at the top of MCP tool descriptions and llms.txt so agent routers select one-shot dossiers over multi-call chains.',
-      'Add a follow-up hint in /api/v1/sentiment and /api/v1/company responses advertising the richer composite endpoints.',
-      'Consider launching a $0.08–$0.12 "Competitor Intelligence Dossier" combining company + news + extract.',
+      'Measure conversion from /api/v1/sentiment and /api/v1/company suggestedNext hints into composite dossiers by auditing multi-endpoint wallet sessions.',
+      'Test batch or multi-entity variants (e.g., multi-ticker watchlist brief or batch prospect enrichment) to lift per-settlement value above $0.10.',
+      'Promote /api/v1/competitor ($0.10) and /api/v1/prospect ($0.05) with verified mainnet seed calls and targeted external MCP/Bazaar directory listings.',
     ],
-    target_endpoints: ['/api/v1/ticker-brief', '/api/v1/prospect', '/api/v1/research'],
+    target_endpoints: ['/api/v1/ticker-brief', '/api/v1/prospect', '/api/v1/competitor', '/api/v1/research'],
   });
 
   // 3. Dual-rail distribution (x402 + ZeroClick)
@@ -311,7 +326,7 @@ export function buildHeuristicProposal(report: AdminReport, focus?: string): Adv
       weakRail === 'zeroclick'
         ? 'Verify ZEROCLICK_SIGNING_SECRET, ZEROCLICK_USAGE_READ_KEY, and ZEROCLICK_USAGE_WRITE_KEY are set in production.'
         : `Run \`npm run is-listed\` and confirm all ${endpoints.length} endpoints are indexed on x402 Bazaar and Smithery MCP.`,
-      'Publish high-intent example prompts and schemas in /.well-known/x402, /openapi.json, and /llms.txt.',
+      'Audit /.well-known/x402, /openapi.json, /llms.txt, and ZeroClick manifest in production to verify live pricing and zero schema drift.',
       'Seed one verified mainnet transaction per zero-traffic endpoint so indexers rank all services as active.',
     ],
     target_endpoints: zeroTrafficEndpoints.slice(0, 4).map((e) => e.endpoint),
@@ -319,7 +334,7 @@ export function buildHeuristicProposal(report: AdminReport, focus?: string): Adv
 
   // 4. Repeat agent retention
   proposals.push({
-    title: 'Increase repeat agent retention across multi-endpoint workflows',
+    title: 'Convert single-call evaluators into recurring agent workflows',
     category: 'retention',
     priority: kpis.repeat_agent_rate_pct !== null && kpis.repeat_agent_rate_pct < 40 ? 'high' : 'medium',
     effort: 'medium',
@@ -329,9 +344,9 @@ export function buildHeuristicProposal(report: AdminReport, focus?: string): Adv
         ? `Only ${kpis.repeat_agents} of ${kpis.unique_agents} unique agents (${kpis.repeat_agent_rate_pct ?? 0}%) made more than one paid call in the last ${report.window_days} days.`
         : `Once initial paying agents arrive, turning single-call evaluators into automated recurring callers is the fastest path to predictable USDC revenue.`,
     action_steps: [
-      'Include structured `nextRecommendedTools` metadata in MCP tool guidance so autonomous agents chain follow-up analyses.',
-      'Guarantee consistent low latency (<600ms on data APIs) and deterministic JSON schemas to earn high agent router reliability scores.',
-      'Monitor top_agents weekly in the Admin Hub to detect churn among high-spend wallets.',
+      'Inspect at_risk and churned wallets in the Admin Hub retention table to identify which endpoints precede drop-off.',
+      'Audit p95 latency and upstream fallback rates on endpoints with low repeat usage to eliminate friction in multi-step chains.',
+      'Publish turnkey recurring automation templates (e.g., scheduled watchlist briefs or CI PR review GitHub Actions) that drive repeat settlements.',
     ],
     target_endpoints: ['/api/v1/sentiment', '/api/v1/ticker-brief', '/api/v1/review/code'],
   });
@@ -339,7 +354,7 @@ export function buildHeuristicProposal(report: AdminReport, focus?: string): Adv
   // 5. Activate zero-traffic or expand product catalog
   if (zeroTrafficEndpoints.length > 0) {
     proposals.push({
-      title: `Audit & activate ${zeroTrafficEndpoints.length} zero-traffic endpoints`,
+      title: `Activate ${zeroTrafficEndpoints.length} dormant catalog endpoints`,
       category: 'product',
       priority: 'medium',
       effort: 'low',
@@ -347,15 +362,47 @@ export function buildHeuristicProposal(report: AdminReport, focus?: string): Adv
       rationale: `${zeroTrafficEndpoints
         .slice(0, 5)
         .map((e) => `${e.endpoint} ($${e.configured_price_usd})`)
-        .join(', ')} received zero paid calls during this ${report.window_days}-day window. Better tool descriptions, example payloads, and pricing experiments can turn dormant endpoints into revenue streams.`,
+        .join(', ')} received zero paid calls during this ${report.window_days}-day window. Live verification, mainnet seeding, and targeted pricing tests can turn dormant endpoints into revenue streams.`,
       action_steps: [
-        'Test each zero-traffic endpoint end-to-end via `aiscale-pay` to verify response quality and latency.',
-        'Sharpen tool descriptions and input examples in src/mcp/tools.ts and src/config/x402-bazaar-config.ts.',
-        'Promote concrete use-case templates (e.g., CI PR code review, sales lead enrichment) in README and landing page.',
+        'Run end-to-end smoke tests via `aiscale-pay` against each dormant endpoint to verify live response quality and settlement latency.',
+        'Seed at least one verified mainnet call per zero-traffic endpoint so Bazaar and MCP registries rank them as active.',
+        'Experiment with targeted pricing adjustments or external developer tutorials for dormant high-value sub-agents.',
       ],
       target_endpoints: zeroTrafficEndpoints.slice(0, 5).map((e) => e.endpoint),
     });
   }
+
+  // 6. Fallback evergreen candidate (ensures >= 3 proposals if prior ones were implemented/dismissed)
+  proposals.push({
+    title: 'Run structured pricing & packaging experiments across top endpoints',
+    category: 'pricing',
+    priority: 'medium',
+    effort: 'medium',
+    expected_impact: '+15–30% net profit per 1,000 requests',
+    rationale: `With ${endpoints.length} live endpoints and ${kpis.gross_margin_pct ?? 0}% overall gross margin, systematic price-elasticity tests on highest-volume routes can expand net profit without adding infrastructure overhead.`,
+    action_steps: [
+      'Benchmark current USDC per-call prices against competing x402 Bazaar listings for sentiment, company, and deep research.',
+      'Test small price increases on inelastic sub-cent data endpoints while preserving composite bundle savings.',
+      'Track 14-day revenue, request volume, and gross margin deltas in the Admin Hub after each pricing adjustment.',
+    ],
+    target_endpoints: activeEndpoints.slice(0, 4).map((e) => e.endpoint),
+  });
+
+  // Filter out proposals whose titles were already marked implemented or dismissed,
+  // while guaranteeing at least 3 proposals to satisfy AdvisorOutputSchema.
+  const excludedTitles = new Set(
+    recentProposals
+      .filter((p) => p.status === 'implemented' || p.status === 'dismissed')
+      .map((p) => p.title.trim().toLowerCase())
+  );
+  const freshProposals = proposals.filter((p) => !excludedTitles.has(p.title.trim().toLowerCase()));
+  const selectedProposals =
+    freshProposals.length >= 3
+      ? freshProposals.slice(0, 6)
+      : [
+          ...freshProposals,
+          ...proposals.filter((p) => excludedTitles.has(p.title.trim().toLowerCase())),
+        ].slice(0, 3);
 
   // Compute health score (0-100)
   let score = 45;
@@ -380,7 +427,7 @@ export function buildHeuristicProposal(report: AdminReport, focus?: string): Adv
     top_growth_lever:
       kpis.total_requests === 0
         ? 'Activate x402 Bazaar + ZeroClick discovery and MCP distribution'
-        : 'Drive higher AOV via /api/v1/ticker-brief and /api/v1/prospect bundles',
+        : 'Drive higher AOV via /api/v1/ticker-brief, /api/v1/prospect, and /api/v1/competitor bundles',
     primary_risk:
       thinMarginEndpoints.length > 0
         ? `Margin compression on ${thinMarginEndpoints[0].endpoint} (${thinMarginEndpoints[0].margin_pct}%)`
@@ -394,7 +441,7 @@ export function buildHeuristicProposal(report: AdminReport, focus?: string): Adv
     executive_summary: executiveSummary,
     key_findings: findings.slice(0, 6),
     growth_forecast: growthForecast,
-    proposals: proposals.slice(0, 6),
+    proposals: selectedProposals,
   };
 }
 
@@ -441,13 +488,13 @@ export async function generateGrowthProposal(
       logger.warn('AI growth advisor Gemini call failed — falling back to heuristic engine', {
         error: err instanceof Error ? err.message : String(err),
       });
-      output = buildHeuristicProposal(report, focus ?? undefined);
+      output = buildHeuristicProposal(report, focus ?? undefined, recentProposals);
       generator = 'heuristic';
       model = null;
       estCostUsd = null;
     }
   } else {
-    output = buildHeuristicProposal(report, focus ?? undefined);
+    output = buildHeuristicProposal(report, focus ?? undefined, recentProposals);
   }
 
   const metricsSnapshot = {

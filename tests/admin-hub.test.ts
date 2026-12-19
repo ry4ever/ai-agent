@@ -386,6 +386,43 @@ describe('AI Growth Advisor', () => {
     expect(out.proposals[0].category).toBe('cost');
     expect(out.proposals[0].title).toContain('/api/v1/research');
   });
+
+  it('does not re-propose already-shipped AOV/retention/template features in heuristic mode', () => {
+    const report = makeSampleReport();
+    const out = buildHeuristicProposal(report);
+    expect(() => AdvisorOutputSchema.parse(out)).not.toThrow();
+
+    const allSteps = out.proposals.flatMap((p) => p.action_steps).join('\n');
+    expect(allSteps).not.toContain('Competitor Intelligence Dossier');
+    expect(allSteps).not.toContain('Feature get_ticker_brief and build_prospect_dossier at the top');
+    expect(allSteps).not.toContain('Add a follow-up hint in /api/v1/sentiment');
+    expect(allSteps).not.toContain('Include structured `nextRecommendedTools`');
+    expect(out.proposals.some((p) => p.target_endpoints.includes('/api/v1/competitor'))).toBe(true);
+  });
+
+  it('skips previously implemented or dismissed proposals in heuristic mode while keeping >= 3', async () => {
+    const report = makeSampleReport();
+    const baseline = buildHeuristicProposal(report);
+    const firstTwo = baseline.proposals.slice(0, 2);
+
+    const run = await generateGrowthProposal({
+      days: 30,
+      deps: {
+        getReport: async () => report,
+        getRecentProposals: async () => [
+          { title: firstTwo[0].title, category: firstTwo[0].category, status: 'implemented' },
+          { title: firstTwo[1].title, category: firstTwo[1].category, status: 'dismissed' },
+        ],
+        saveRun: async (input) => makeSavedRun(input),
+        apiKey: null,
+      },
+    });
+
+    const returnedTitles = run.proposals.map((p) => p.title);
+    expect(returnedTitles).not.toContain(firstTwo[0].title);
+    expect(returnedTitles).not.toContain(firstTwo[1].title);
+    expect(run.proposals.length).toBeGreaterThanOrEqual(3);
+  });
 });
 
 describe('Admin Hub HTTP routes', () => {
