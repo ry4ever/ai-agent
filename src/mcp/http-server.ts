@@ -43,7 +43,7 @@ const PRICING: Record<string, string> = {
   get_news_summary: '$0.003',
   extract_structured_data: '$0.004',
   get_ticker_brief: '$0.02',
-  build_prospect_dossier: '$0.05',
+  build_prospect_dossier: '$0.04',
   build_competitor_dossier: '$0.10',
   analyze_contract: '$0.10',
   review_code: '$0.05',

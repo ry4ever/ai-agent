@@ -37,7 +37,7 @@ Restart your client, then ask it to `list_services` to discover everything avail
 | Tool | What it does | Price |
 |------|--------------|-------|
 | `get_ticker_brief` | All-in-one ticker sentiment + news + catalysts + risks + executive brief | $0.02 |
-| `build_prospect_dossier` | B2B lead dossier: contact + company + tech stack + news + outreach opener | $0.05 |
+| `build_prospect_dossier` | B2B lead dossier: contact + company + tech stack + news + outreach opener | $0.04 |
 | `build_competitor_dossier` | Competitor battlecard: company + pricing page extraction + news + SWOT | $0.10 |
 | `review_code` | OWASP Top 10 security & quality review for PR diffs and files | $0.05 |
 | `analyze_contract` | Clause-level NDA/MSA/SaaS risk audit (PDF URL or raw text) | $0.10 |

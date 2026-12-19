@@ -9,7 +9,7 @@ export const PRICING = {
   NEWS:         '3000',         // $0.003
   EXTRACT:      '4000',         // $0.004
   TICKER_BRIEF: '20000',        // $0.02
-  PROSPECT:     '50000',        // $0.05
+  PROSPECT:     '40000',        // $0.04
   COMPETITOR:  '100000',        // $0.10
 
   // Sub-agents

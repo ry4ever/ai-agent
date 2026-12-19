@@ -439,7 +439,7 @@ ${ZEROCLICK_AGENT_CALLOUT}
   --context "Express auth handler"</div>
       </div>
       <div class="template-card">
-        <div class="template-meta"><span class="badge" style="background:#10b981">SALES</span><span class="price">$0.05–$0.10 <span class="currency">USDC</span></span></div>
+        <div class="template-meta"><span class="badge" style="background:#10b981">SALES</span><span class="price">$0.04–$0.10 <span class="currency">USDC</span></span></div>
         <h3>Sales Lead &amp; Competitor Battlecard</h3>
         <p>Qualify B2B leads with contact + company + news dossiers, or tear down a rival's live pricing page &amp; SWOT.</p>
         <div class="template-cmd">aiscale-pay prospect jane@stripe.com
@@ -540,7 +540,7 @@ npm install -g agent-services-platform
 
 <span class="dim"># High-value composite dossiers &amp; sub-agents</span>
 aiscale-pay ticker-brief NVDA                 <span class="dim"># $0.02</span>
-aiscale-pay prospect jane@stripe.com          <span class="dim"># $0.05</span>
+aiscale-pay prospect jane@stripe.com          <span class="dim"># $0.04</span>
 aiscale-pay competitor stripe.com             <span class="dim"># $0.10</span>
 aiscale-pay code --file ./src/app.ts          <span class="dim"># $0.05</span>
 aiscale-pay contract --url contract.pdf       <span class="dim"># $0.10</span>

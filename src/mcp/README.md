@@ -101,7 +101,7 @@ Example with payment configured:
 | Tool | Description | Price (USDC) |
 |------|-------------|--------------|
 | `get_ticker_brief` | Composite ticker brief: sentiment + news + catalysts + risks | $0.02 |
-| `build_prospect_dossier` | B2B prospect dossier: contact + company + news + outreach opener | $0.05 |
+| `build_prospect_dossier` | B2B prospect dossier: contact + company + news + outreach opener | $0.04 |
 | `build_competitor_dossier` | Competitor battlecard: company + pricing extraction + news + SWOT | $0.10 |
 | `synthesize_research` | Cited multi-source AI research brief (`quick`/`standard`/`deep`) | $0.15 |
 | `analyze_contract` | Clause-level NDA/MSA/SaaS contract risk audit (PDF/text) | $0.10 |
@@ -118,7 +118,7 @@ Example with payment configured:
 - **CI / PR Code Review:** *"Review `src/auth/login.ts` for OWASP Top 10 security vulnerabilities before I merge."* → `review_code` ($0.05)
 - **Pre-Sign Contract Check:** *"Audit this vendor MSA for uncapped liability, auto-renewal traps, and red flags."* → `analyze_contract` ($0.10)
 - **Competitor Battlecard:** *"Build a competitor intelligence dossier for `stripe.com` focused on their pricing page."* → `build_competitor_dossier` ($0.10)
-- **Sales Lead Enrichment:** *"Build a prospect dossier for `jane@stripe.com` with an outreach opener."* → `build_prospect_dossier` ($0.05)
+- **Sales Lead Enrichment:** *"Build a prospect dossier for `jane@stripe.com` with an outreach opener."* → `build_prospect_dossier` ($0.04)
 - **Deep Research:** *"Write a deep cited research brief on enterprise adoption of x402 micropayments on Base."* → `synthesize_research` ($0.15)
 
 ## How payments work

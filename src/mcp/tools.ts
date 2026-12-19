@@ -65,7 +65,7 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
     {
       tool: 'build_prospect_dossier',
       endpoint: 'POST /api/v1/prospect',
-      priceUSDC: '$0.05',
+      priceUSDC: '$0.04',
       when: 'Turn competitive insights into a personalized outreach dossier for a target buyer.',
     },
     {
@@ -99,7 +99,7 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
     {
       tool: 'build_prospect_dossier',
       endpoint: 'POST /api/v1/prospect',
-      priceUSDC: '$0.05',
+      priceUSDC: '$0.04',
       when: 'Run background company & news due diligence on the counterparty before signing.',
     },
   ],
@@ -135,7 +135,7 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
     {
       tool: 'build_prospect_dossier',
       endpoint: 'POST /api/v1/prospect',
-      priceUSDC: '$0.05',
+      priceUSDC: '$0.04',
       when: 'Combine this company profile with contact enrichment, recent news, and a sales opener.',
     },
     {
@@ -149,7 +149,7 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
     {
       tool: 'build_prospect_dossier',
       endpoint: 'POST /api/v1/prospect',
-      priceUSDC: '$0.05',
+      priceUSDC: '$0.04',
       when: 'Generate pain points, personalization hooks, and a ready-to-send outreach opener.',
     },
     {
@@ -203,7 +203,7 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
     {
       tool: 'build_prospect_dossier',
       endpoint: 'POST /api/v1/prospect',
-      priceUSDC: '$0.05',
+      priceUSDC: '$0.04',
       when: 'Start with a one-shot B2B sales prospect dossier.',
     },
     {
@@ -251,7 +251,7 @@ export const MCP_TOOLS: Tool[] = [
     description:
       'RECOMMENDED one-shot B2B sales prospect dossier from an email and/or company domain: combines contact enrichment, company profile, tech stack, recent company news, likely pain points, personalization hooks, a suggested subject line, and an outreach opener in a single call. ' +
       'Prefer this over chaining separate enrich_email + get_company_profile + get_news_summary calls when qualifying a B2B lead, preparing for a sales call, or personalizing cold outreach. ' +
-      'Costs ~$0.05 USDC per dossier.',
+      'Costs ~$0.04 USDC per dossier.',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'B2B Sales Prospect Dossier' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.build_prospect_dossier },
     inputSchema: {

@@ -130,7 +130,7 @@ export const SERVICE_DEFINITIONS: ServiceDefinition[] = [
     method: 'POST',
     description: 'B2B sales prospect dossier: combines email contact enrichment, company profile, recent company news, pain points, personalization hooks, and suggested outreach opener.',
     priceUSDC: microToUSD(PRICING.PROSPECT),
-    priceDisplay: '$0.05',
+    priceDisplay: '$0.04',
     category: 'sub-agent',
     responseSchema: {
       contact: 'object | null',

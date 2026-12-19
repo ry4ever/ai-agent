@@ -160,7 +160,7 @@ describe('Composite follow-up hints on atomic endpoints', () => {
     expect(body.suggestedNext[0]).toMatchObject({
       endpoint: 'POST /api/v1/prospect',
       mcpTool: 'build_prospect_dossier',
-      priceUSDC: '$0.05',
+      priceUSDC: '$0.04',
       exampleBody: { domain: 'stripe.com' },
     });
     expect(body.suggestedNext[1]).toMatchObject({

@@ -68,7 +68,7 @@ Rules:
 - Return STRICT valid JSON matching the exact requested schema — no prose outside JSON.`;
 
 const ALREADY_SHIPPED_CAPABILITIES = [
-  'Composite dossiers live: GET /api/v1/ticker-brief/:ticker ($0.02), POST /api/v1/prospect ($0.05), POST /api/v1/competitor ($0.10)',
+  'Composite dossiers live: GET /api/v1/ticker-brief/:ticker ($0.02), POST /api/v1/prospect ($0.04), POST /api/v1/competitor ($0.10)',
   'Composite tools (get_ticker_brief, build_prospect_dossier, build_competitor_dossier) featured at top of MCP_TOOLS and /llms.txt',
   'Upsell suggestedNext hints live on GET /api/v1/sentiment/:ticker and GET /api/v1/company/:domain',
   'MCP _meta.nextRecommendedTools workflow chains, read-only annotations, L1 + Redis caching, and deterministic JSON schema guards live',
@@ -290,12 +290,12 @@ export function buildHeuristicProposal(
     expected_impact: '+40–80% lift in Average Order Value (AOV)',
     rationale:
       kpis.avg_order_value_usd !== null && kpis.avg_order_value_usd < 0.02
-        ? `Current AOV is $${kpis.avg_order_value_usd.toFixed(4)}, heavily weighted toward sub-cent data endpoints. Composite services (/api/v1/ticker-brief at $0.02, /api/v1/prospect at $0.05, /api/v1/competitor at $0.10) yield 5x–50x more revenue per settlement.`
-        : `Composite dossiers (/api/v1/ticker-brief at $0.02, /api/v1/prospect at $0.05, /api/v1/competitor at $0.10) and deep sub-agents ($0.05–$0.15) deliver the highest absolute profit per call and saw ${compositeRequests} calls this window.`,
+        ? `Current AOV is $${kpis.avg_order_value_usd.toFixed(4)}, heavily weighted toward sub-cent data endpoints. Composite services (/api/v1/ticker-brief at $0.02, /api/v1/prospect at $0.04, /api/v1/competitor at $0.10) yield 5x–50x more revenue per settlement.`
+        : `Composite dossiers (/api/v1/ticker-brief at $0.02, /api/v1/prospect at $0.04, /api/v1/competitor at $0.10) and deep sub-agents ($0.05–$0.15) deliver the highest absolute profit per call and saw ${compositeRequests} calls this window.`,
     action_steps: [
       'Measure conversion from /api/v1/sentiment and /api/v1/company suggestedNext hints into composite dossiers by auditing multi-endpoint wallet sessions.',
       'Test batch or multi-entity variants (e.g., multi-ticker watchlist brief or batch prospect enrichment) to lift per-settlement value above $0.10.',
-      'Promote /api/v1/competitor ($0.10) and /api/v1/prospect ($0.05) with verified mainnet seed calls and targeted external MCP/Bazaar directory listings.',
+      'Promote /api/v1/competitor ($0.10) and /api/v1/prospect ($0.04) with verified mainnet seed calls and targeted external MCP/Bazaar directory listings.',
     ],
     target_endpoints: ['/api/v1/ticker-brief', '/api/v1/prospect', '/api/v1/competitor', '/api/v1/research'],
   });
