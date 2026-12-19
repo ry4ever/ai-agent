@@ -1,15 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { estimateGeminiCostUSD, EXPORTED_FOR_TESTS } from '../src/utils/gemini-cost';
+import { buildThinkingConfig, getGeminiModels } from '../src/utils/gemini';
 
 const { rateFor, MODEL_PRICING } = EXPORTED_FOR_TESTS;
 
 describe('rateFor (Gemini)', () => {
   it('matches flash-lite before flash', () => {
     expect(rateFor('gemini-2.5-flash-lite')).toBe(MODEL_PRICING.flashLite);
+    expect(rateFor('gemini-3.5-flash-lite')).toBe(MODEL_PRICING.flashLite35);
   });
 
   it('matches flash', () => {
     expect(rateFor('gemini-2.5-flash')).toBe(MODEL_PRICING.flash);
+    expect(rateFor('gemini-3.5-flash')).toBe(MODEL_PRICING.flash35);
   });
 
   it('matches pro <=200k and >200k prompt tiers', () => {
@@ -95,5 +98,35 @@ describe('estimateGeminiCostUSD', () => {
         candidatesTokenCount: 0,
       })
     ).toBe(0);
+  });
+});
+
+describe('Gemini 3.5 model defaults and thinkingConfig', () => {
+  it('defaults to gemini-3.5-flash-lite across tiers', () => {
+    const models = getGeminiModels();
+    expect(models.lite).toBe('gemini-3.5-flash-lite');
+    expect(models.standard).toBe('gemini-3.5-flash-lite');
+    expect(models.deep).toBe('gemini-3.5-flash-lite');
+  });
+
+  it('maps thinkingBudget to thinkingLevel on Gemini 3+ models', () => {
+    expect(buildThinkingConfig({ model: 'gemini-3.5-flash-lite', thinkingBudget: 0 })).toEqual({
+      thinkingLevel: 'MINIMAL',
+    });
+    expect(buildThinkingConfig({ model: 'gemini-3.5-flash-lite', thinkingBudget: 1024 })).toEqual({
+      thinkingLevel: 'LOW',
+    });
+    expect(buildThinkingConfig({ model: 'gemini-3.5-flash-lite', thinkingBudget: 2048 })).toEqual({
+      thinkingLevel: 'MEDIUM',
+    });
+    expect(buildThinkingConfig({ model: 'gemini-3.5-flash-lite', thinkingBudget: 4096 })).toEqual({
+      thinkingLevel: 'HIGH',
+    });
+  });
+
+  it('preserves numeric thinkingBudget for legacy Gemini 2.5 overrides', () => {
+    expect(buildThinkingConfig({ model: 'gemini-2.5-flash', thinkingBudget: 1024 })).toEqual({
+      thinkingBudget: 1024,
+    });
   });
 });

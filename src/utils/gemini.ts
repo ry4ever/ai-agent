@@ -1,4 +1,7 @@
-import type { GenerateContentResponseUsageMetadata } from '@google/genai' with {
+import type {
+  GenerateContentResponseUsageMetadata,
+  ThinkingLevel,
+} from '@google/genai' with {
   'resolution-mode': 'import',
 };
 
@@ -16,17 +19,19 @@ function loadGenAiModule(): Promise<GenAiModule> {
 }
 
 /**
- * Margin-optimized Gemini 2.5 model tiers (overridable via env vars).
+ * Margin-optimized Gemini 3.5 model tiers (overridable via env vars).
  *
- * - LITE:     $0.10 / $0.40 per MTok — high-margin for $0.003–$0.004 data APIs & quick research
- * - STANDARD: $0.30 / $2.50 per MTok — strong reasoning with capped thinking budget for code/contract/research
- * - DEEP:     defaults to gemini-2.5-flash (set GEMINI_MODEL_DEEP=gemini-2.5-pro for Pro tier)
+ * Google deprecated gemini-2.5-flash / 2.5-flash-lite for new API projects in
+ * favor of gemini-3.5-flash-lite ($0.30 / $2.50 per MTok, thinkingLevel presets).
+ * - LITE:     gemini-3.5-flash-lite (MINIMAL thinking on sub-cent data APIs)
+ * - STANDARD: gemini-3.5-flash-lite (LOW/MEDIUM thinking for code/contract/advisor)
+ * - DEEP:     defaults to gemini-3.5-flash-lite (set GEMINI_MODEL_DEEP=gemini-3.5-flash for higher tier)
  */
 export function getGeminiModels() {
   return {
-    lite: process.env.GEMINI_MODEL_LITE?.trim() || 'gemini-2.5-flash-lite',
-    standard: process.env.GEMINI_MODEL_STANDARD?.trim() || 'gemini-2.5-flash',
-    deep: process.env.GEMINI_MODEL_DEEP?.trim() || 'gemini-2.5-flash',
+    lite: process.env.GEMINI_MODEL_LITE?.trim() || 'gemini-3.5-flash-lite',
+    standard: process.env.GEMINI_MODEL_STANDARD?.trim() || 'gemini-3.5-flash-lite',
+    deep: process.env.GEMINI_MODEL_DEEP?.trim() || 'gemini-3.5-flash-lite',
   };
 }
 
@@ -43,16 +48,44 @@ export interface GenerateGeminiJsonParams {
   systemInstruction?: string;
   maxOutputTokens: number;
   /**
-   * Thinking token cap. Set 0 on low-price endpoints so thinking tokens
-   * (billed at output token rates) never erode sub-cent margins.
+   * Thinking token cap. On Gemini 3+ models this is automatically mapped to
+   * `thinkingLevel` (0 -> MINIMAL, <=1024 -> LOW, <=2048 -> MEDIUM, >2048 -> HIGH).
    */
   thinkingBudget?: number;
+  thinkingLevel?: ThinkingLevel;
   timeoutMs: number;
 }
 
 export interface GenerateGeminiJsonResult {
   text: string;
   usage: GenerateContentResponseUsageMetadata | undefined;
+}
+
+export function buildThinkingConfig(params: {
+  model: string;
+  thinkingBudget?: number;
+  thinkingLevel?: ThinkingLevel;
+}): { thinkingLevel?: ThinkingLevel; thinkingBudget?: number } | undefined {
+  if (params.thinkingLevel !== undefined) {
+    return { thinkingLevel: params.thinkingLevel };
+  }
+  if (params.thinkingBudget === undefined) {
+    return undefined;
+  }
+  // Gemini 3+ uses thinkingLevel presets instead of numeric thinkingBudget
+  if (/gemini-3/i.test(params.model)) {
+    const level = (
+      params.thinkingBudget <= 0
+        ? 'MINIMAL'
+        : params.thinkingBudget <= 1024
+          ? 'LOW'
+          : params.thinkingBudget <= 2048
+            ? 'MEDIUM'
+            : 'HIGH'
+    ) as ThinkingLevel;
+    return { thinkingLevel: level };
+  }
+  return { thinkingBudget: params.thinkingBudget };
 }
 
 export async function generateGeminiJson(
@@ -64,6 +97,8 @@ export async function generateGeminiJson(
     httpOptions: { timeout: params.timeoutMs },
   });
 
+  const thinkingConfig = buildThinkingConfig(params);
+
   const response = await client.models.generateContent({
     model: params.model,
     contents: params.prompt,
@@ -71,9 +106,7 @@ export async function generateGeminiJson(
       ...(params.systemInstruction ? { systemInstruction: params.systemInstruction } : {}),
       maxOutputTokens: params.maxOutputTokens,
       responseMimeType: 'application/json',
-      ...(params.thinkingBudget !== undefined
-        ? { thinkingConfig: { thinkingBudget: params.thinkingBudget } }
-        : {}),
+      ...(thinkingConfig ? { thinkingConfig } : {}),
     },
   });
 

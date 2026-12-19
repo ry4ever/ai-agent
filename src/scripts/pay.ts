@@ -214,6 +214,9 @@ async function makeCall(
         const decoded = JSON.parse(
           Buffer.from(paymentHeader, 'base64').toString('utf-8')
         );
+        if (decoded.error) {
+          console.error(`  Error: ${decoded.error}`);
+        }
         const accept = decoded.accepts?.[0];
         if (accept) {
           const usd = (parseInt(accept.amount) / 1e6).toFixed(6);
@@ -225,7 +228,9 @@ async function makeCall(
         console.error(`  payment-required: ${paymentHeader.slice(0, 200)}...`);
       }
     }
-    console.error('\nSet MCP_PRIVATE_KEY to pay automatically.');
+    if (!PRIVATE_KEY) {
+      console.error('\nSet MCP_PRIVATE_KEY to pay automatically.');
+    }
     process.exit(1);
   }
 

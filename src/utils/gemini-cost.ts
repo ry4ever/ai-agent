@@ -24,18 +24,27 @@ interface ModelRate {
   output: number;
 }
 
-// Google Gemini 2.5 paid-tier list pricing (USD per MTok).
-const MODEL_PRICING: Record<'flashLite' | 'flash' | 'pro' | 'proLong', ModelRate> = {
-  flashLite: { input: 0.10, cachedInput: 0.01,  output: 0.40 },
-  flash:     { input: 0.30, cachedInput: 0.03,  output: 2.50 },
-  pro:       { input: 1.25, cachedInput: 0.125, output: 10.00 },
-  proLong:   { input: 2.50, cachedInput: 0.25,  output: 15.00 },
+// Google Gemini paid-tier list pricing (USD per MTok).
+const MODEL_PRICING: Record<
+  'flashLite' | 'flash' | 'flashLite35' | 'flash35' | 'pro' | 'proLong',
+  ModelRate
+> = {
+  flashLite:   { input: 0.10, cachedInput: 0.01,  output: 0.40 },
+  flash:       { input: 0.30, cachedInput: 0.03,  output: 2.50 },
+  flashLite35: { input: 0.30, cachedInput: 0.03,  output: 2.50 },
+  flash35:     { input: 1.50, cachedInput: 0.15,  output: 9.00 },
+  pro:         { input: 1.25, cachedInput: 0.125, output: 10.00 },
+  proLong:     { input: 2.50, cachedInput: 0.25,  output: 15.00 },
 };
 
 const PRO_LONG_CONTEXT_THRESHOLD = 200_000;
 
 function rateFor(model: string, promptTokens = 0): ModelRate {
   const m = model.toLowerCase();
+  if (m.includes('gemini-3')) {
+    if (m.includes('flash-lite')) return MODEL_PRICING.flashLite35;
+    if (m.includes('flash')) return MODEL_PRICING.flash35;
+  }
   if (m.includes('flash-lite')) return MODEL_PRICING.flashLite;
   if (m.includes('flash')) return MODEL_PRICING.flash;
   if (m.includes('pro')) {

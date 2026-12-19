@@ -50,7 +50,7 @@ const TARGETS: SeedTarget[] = [
     method: 'GET',
     path: '/api/v1/news/summary?q=AI+agents',
     priceUsd: 0.003,
-    unlisted: false,
+    unlisted: true,
   },
   {
     id: 'company',
@@ -58,7 +58,7 @@ const TARGETS: SeedTarget[] = [
     method: 'GET',
     path: '/api/v1/company/stripe.com',
     priceUsd: 0.005,
-    unlisted: true,
+    unlisted: false,
   },
   {
     id: 'enrich',
@@ -66,7 +66,7 @@ const TARGETS: SeedTarget[] = [
     method: 'GET',
     path: '/api/v1/enrich/email/patrick@stripe.com',
     priceUsd: 0.008,
-    unlisted: true,
+    unlisted: false,
   },
   {
     id: 'extract',
@@ -83,7 +83,7 @@ const TARGETS: SeedTarget[] = [
     method: 'GET',
     path: '/api/v1/ticker-brief/NVDA',
     priceUsd: 0.02,
-    unlisted: true,
+    unlisted: false,
   },
   {
     id: 'prospect',
@@ -93,6 +93,18 @@ const TARGETS: SeedTarget[] = [
     priceUsd: 0.05,
     unlisted: true,
     body: { domain: 'stripe.com', goal: 'Introduce automated API billing for AI agents' },
+  },
+  {
+    id: 'competitor',
+    label: 'Competitor dossier (stripe.com)',
+    method: 'POST',
+    path: '/api/v1/competitor',
+    priceUsd: 0.1,
+    unlisted: true,
+    body: {
+      domain: 'stripe.com',
+      yourProduct: 'Pay-per-call x402 USDC micropayment API for AI agents',
+    },
   },
   {
     id: 'code',
