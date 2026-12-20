@@ -38,6 +38,27 @@ export function openapiHandler(_req: Request, res: Response): void {
         responses: {
           '200': {
             description: `Successful response. Price: ${svc.priceDisplay} USDC settled on-chain via x402.`,
+            headers: {
+              'X-Next-Recommended-Tools': {
+                description:
+                  'JSON-encoded array of recommended follow-up tools/bundles ({ tool, endpoint, priceUSDC, when }) to guide autonomous agents into higher-tier composite calls.',
+                schema: { type: 'string' },
+              },
+              'X-Retention-Offer': {
+                description:
+                  'Automated retention trigger payload: first-call agents receive a single-use signed trial credit (redeemable via X-Retention-Credit on entry data APIs up to $0.008); repeat agents receive bundle discount offers.',
+                schema: { type: 'string' },
+              },
+              'X-X402-Discount': {
+                description:
+                  'Machine-readable returning-session trial credit or repeat-tier bundle discount metadata.',
+                schema: { type: 'string' },
+              },
+              'X-Cache': {
+                description: 'Cache tier that served the response (HIT-L1, HIT-L2, or MISS).',
+                schema: { type: 'string', enum: ['HIT-L1', 'HIT-L2', 'MISS'] },
+              },
+            },
             content: {
               'application/json': {
                 schema: { type: 'object', additionalProperties: true, example: svc.responseSchema },

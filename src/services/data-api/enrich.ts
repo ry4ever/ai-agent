@@ -1,7 +1,9 @@
 import { Request, Response } from 'express';
 import axios from 'axios';
 import { getCachedJson, setCachedJson } from '../../utils/cache';
+import { recordProviderCall } from '../../utils/provider-telemetry';
 import { logger } from '../../middleware/logger';
+import { PRICING, microToUSD } from '../../config/pricing';
 
 const CACHE_TTL = 604800; // 7 days — minimizes paid contact API lookups
 
@@ -42,7 +44,25 @@ export async function enrichHandler(req: Request, res: Response): Promise<void> 
 
   try {
     const result = await getEmailEnrichmentData(email);
-    res.json(result);
+    res.json({
+      ...result,
+      suggestedNext: [
+        {
+          endpoint: 'POST /api/v1/bundle/prospect-enrich',
+          mcpTool: 'run_prospect_enrich_bundle',
+          priceUSDC: `$${microToUSD(PRICING.BUNDLE_PROSPECT_ENRICH)}`,
+          description: `Enrich up to 5 emails + build a full B2B prospect dossier (company profile, recent news, pain points & outreach opener) in one discounted bundle (save up to 38%).`,
+          exampleBody: { emails: [email] },
+        },
+        {
+          endpoint: 'POST /api/v1/prospect',
+          mcpTool: 'build_prospect_dossier',
+          priceUSDC: `$${microToUSD(PRICING.PROSPECT)}`,
+          description: `Generate a complete B2B prospect dossier with company firmographics, news, personalization hooks, and a ready-to-send opener for ${email}.`,
+          exampleBody: { email },
+        },
+      ],
+    });
   } catch (err) {
     logger.error('Email enrichment failed', { email, err });
     res.status(502).json({ error: 'Failed to enrich email', email });
@@ -54,6 +74,7 @@ async function enrichEmail(email: string): Promise<EmailEnrichment> {
 
   // Hunter.io email enrichment
   if (hunterKey && hunterKey !== 'your_hunter_io_key') {
+    const t0 = performance.now();
     try {
       const resp = await axios.get('https://api.hunter.io/v2/email-enrichment', {
         params: { email, api_key: hunterKey },
@@ -62,15 +83,43 @@ async function enrichEmail(email: string): Promise<EmailEnrichment> {
 
       const data = resp.data as HunterEnrichmentResponse;
       if (data.data) {
+        recordProviderCall({
+          provider: 'hunter',
+          endpoint: '/api/v1/enrich/email',
+          ok: true,
+          latencyMs: performance.now() - t0,
+        });
         return mapHunterToEnrichment(email, data.data);
       }
+      recordProviderCall({
+        provider: 'hunter',
+        endpoint: '/api/v1/enrich/email',
+        ok: false,
+        latencyMs: performance.now() - t0,
+        error: 'empty_data',
+      });
     } catch (err) {
+      recordProviderCall({
+        provider: 'hunter',
+        endpoint: '/api/v1/enrich/email',
+        ok: false,
+        latencyMs: performance.now() - t0,
+        error: err instanceof Error ? err.message : String(err),
+      });
       logger.warn('Hunter.io API failed', { email, err });
     }
   }
 
   // Fallback: derive info from email domain
-  return deriveFromEmail(email);
+  const deriveStart = performance.now();
+  const derived = deriveFromEmail(email);
+  recordProviderCall({
+    provider: 'email_derive',
+    endpoint: '/api/v1/enrich/email',
+    ok: true,
+    latencyMs: performance.now() - deriveStart,
+  });
+  return derived;
 }
 
 interface HunterEnrichmentData {

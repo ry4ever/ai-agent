@@ -2,6 +2,8 @@ import { Request, Response } from 'express';
 import { Redis } from 'ioredis';
 import { checkDbHealth } from '../db/queries';
 import { getRedisClient } from '../utils/redis';
+import { getCacheStats } from '../utils/cache';
+import { getProviderTelemetrySummary } from '../utils/provider-telemetry';
 import { logger } from '../middleware/logger';
 import { getNetworkLabel } from '../config/network';
 
@@ -26,6 +28,8 @@ export async function healthHandler(_req: Request, res: Response): Promise<void>
     uptime: getUptimeSeconds(),
     environment: process.env.NODE_ENV ?? 'development',
     network: getNetworkLabel(),
+    cache: getCacheStats(),
+    providers: getProviderTelemetrySummary(),
     checks,
     timestamp: new Date().toISOString(),
   });

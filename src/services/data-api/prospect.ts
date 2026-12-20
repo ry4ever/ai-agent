@@ -69,14 +69,21 @@ export function extractBusinessDomain(email?: string, explicitDomain?: string): 
   return domain;
 }
 
-export async function prospectHandler(req: Request, res: Response): Promise<void> {
-  const parseResult = ProspectRequestSchema.safeParse(req.body);
-  if (!parseResult.success) {
-    res.status(400).json({ error: 'Invalid request', details: parseResult.error.errors });
-    return;
-  }
+export interface ProspectInput {
+  email?: string;
+  domain?: string;
+  name?: string;
+  role?: string;
+  goal?: string;
+  /** Optional pre-fetched primary contact enrichment (used by bundle endpoints to avoid duplicate lookups). */
+  preEnrichedContact?: EmailEnrichment | null;
+}
 
-  const { email, domain, name, role, goal } = parseResult.data;
+export async function buildProspectData(
+  req: Request,
+  input: ProspectInput
+): Promise<ProspectResult> {
+  const { email, domain, name, role, goal, preEnrichedContact } = input;
   const normalizedEmail = email?.toLowerCase().trim();
   const businessDomain = extractBusinessDomain(normalizedEmail, domain);
 
@@ -90,44 +97,68 @@ export async function prospectHandler(req: Request, res: Response): Promise<void
 
   const cached = await getCachedJson<ProspectResult>(cacheKey);
   if (cached) {
-    res.json(cached);
+    return cached;
+  }
+
+  const [contact, company] = await Promise.all([
+    preEnrichedContact !== undefined
+      ? Promise.resolve(preEnrichedContact)
+      : normalizedEmail
+        ? getEmailEnrichmentData(normalizedEmail).catch(() => null)
+        : Promise.resolve(null),
+    businessDomain ? getCompanyData(req, businessDomain).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  const newsQuery =
+    company?.name && company.name !== businessDomain
+      ? company.name
+      : businessDomain ?? contact?.company ?? '';
+
+  const newsResult = newsQuery
+    ? await getNewsSummaryData(req, newsQuery).catch(() => ({ summaries: [] as NewsSummary[] }))
+    : { summaries: [] as NewsSummary[] };
+
+  const recentNews = newsResult.summaries.slice(0, 5);
+  const dossier = await synthesizeProspectDossier(req, {
+    contact,
+    company,
+    recentNews,
+    nameHint: name,
+    roleHint: role,
+    goal,
+  });
+
+  const result: ProspectResult = {
+    contact,
+    company,
+    recentNews,
+    dossier,
+    generatedAt: new Date().toISOString(),
+  };
+
+  await setCachedJson(cacheKey, CACHE_TTL, result);
+  return result;
+}
+
+export async function prospectHandler(req: Request, res: Response): Promise<void> {
+  const parseResult = ProspectRequestSchema.safeParse(req.body);
+  if (!parseResult.success) {
+    res.status(400).json({ error: 'Invalid request', details: parseResult.error.errors });
     return;
   }
 
+  const { email, domain, name, role, goal } = parseResult.data;
+  const normalizedEmail = email?.toLowerCase().trim();
+  const businessDomain = extractBusinessDomain(normalizedEmail, domain);
+
   try {
-    const [contact, company] = await Promise.all([
-      normalizedEmail ? getEmailEnrichmentData(normalizedEmail).catch(() => null) : Promise.resolve(null),
-      businessDomain ? getCompanyData(req, businessDomain).catch(() => null) : Promise.resolve(null),
-    ]);
-
-    const newsQuery =
-      company?.name && company.name !== businessDomain
-        ? company.name
-        : businessDomain ?? contact?.company ?? '';
-
-    const newsResult = newsQuery
-      ? await getNewsSummaryData(req, newsQuery).catch(() => ({ summaries: [] as NewsSummary[] }))
-      : { summaries: [] as NewsSummary[] };
-
-    const recentNews = newsResult.summaries.slice(0, 5);
-    const dossier = await synthesizeProspectDossier(req, {
-      contact,
-      company,
-      recentNews,
-      nameHint: name,
-      roleHint: role,
+    const result = await buildProspectData(req, {
+      email: normalizedEmail,
+      domain,
+      name,
+      role,
       goal,
     });
-
-    const result: ProspectResult = {
-      contact,
-      company,
-      recentNews,
-      dossier,
-      generatedAt: new Date().toISOString(),
-    };
-
-    await setCachedJson(cacheKey, CACHE_TTL, result);
     res.json(result);
   } catch (err) {
     logger.error('Prospect dossier failed', { email: normalizedEmail, domain: businessDomain, err });

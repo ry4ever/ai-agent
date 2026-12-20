@@ -100,6 +100,8 @@ Example with payment configured:
 
 | Tool | Description | Price (USDC) |
 |------|-------------|--------------|
+| `run_account_recon_bundle` | Discounted recon bundle (save up to 33%): prospect + up to 5 email enrichments + competitor battlecard | $0.12 |
+| `run_prospect_enrich_bundle` | Discounted lead bundle (save up to 38%): up to 5 email enrichments + full B2B prospect dossier | $0.05 |
 | `get_ticker_brief` | Composite ticker brief: sentiment + news + catalysts + risks | $0.02 |
 | `build_prospect_dossier` | B2B prospect dossier: contact + company + news + outreach opener | $0.04 |
 | `build_competitor_dossier` | Competitor battlecard: company + pricing extraction + news + SWOT | $0.10 |

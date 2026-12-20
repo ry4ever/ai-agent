@@ -26,7 +26,7 @@ interface DiscoveryRouteConfig {
     method: string;
     resource: string;
     params?: Record<string, string>;
-    body?: Record<string, string>;
+    body?: Record<string, unknown>;
     schema?: Record<string, unknown>;
   };
   output: {
@@ -315,6 +315,135 @@ export const routeConfigs: Record<string, RouteConfig> = {
           threatLevel: 'high',
         },
         generatedAt: '2026-12-18T00:00:00Z',
+      },
+    },
+  }),
+
+  'POST /api/v1/bundle/prospect-enrich': buildRouteConfig({
+    pricingKey: 'BUNDLE_PROSPECT_ENRICH',
+    description:
+      'AiScale Prospect + Email Enrichment Bundle (Save up to 38%): Enriches up to 5 prospect emails in parallel AND builds a full B2B prospect dossier (company profile, tech stack, recent news, pain points, personalization hooks, and outreach opener) in one discounted call.',
+    input: {
+      method: 'POST',
+      resource: '/api/v1/bundle/prospect-enrich',
+      body: {
+        emails: ['jane@stripe.com', 'john@stripe.com'],
+        domain: 'stripe.com',
+        goal: 'Introduce automated x402 API billing for AI agents',
+      },
+      schema: {
+        type: 'object',
+        properties: {
+          emails: {
+            type: 'array',
+            items: { type: 'string' },
+            minItems: 1,
+            maxItems: 5,
+            description: '1 to 5 contact email addresses to enrich in parallel',
+          },
+          domain: { type: 'string', description: 'Optional company domain (inferred from business emails if omitted)' },
+          primaryEmail: { type: 'string', description: 'Optional email to prioritize in the outreach opener' },
+          goal: { type: 'string', description: 'Optional outreach goal or pitch context (max 400 chars)' },
+        },
+        required: ['emails'],
+      },
+    },
+    output: {
+      example: {
+        domain: 'stripe.com',
+        contacts: [
+          { email: 'jane@stripe.com', fullName: 'Jane Doe', company: 'Stripe', role: 'VP Engineering', linkedinUrl: 'https://linkedin.com/in/janedoe', confidence: 92 },
+        ],
+        primaryContact: { email: 'jane@stripe.com', fullName: 'Jane Doe', company: 'Stripe', role: 'VP Engineering', confidence: 92 },
+        company: { domain: 'stripe.com', name: 'Stripe', industry: 'Financial Technology', techStack: ['React', 'Ruby', 'Go'] },
+        recentNews: [{ title: 'Stripe expands global billing', source: 'Reuters', summary: '...' }],
+        dossier: {
+          executiveSummary: 'Jane Doe leads engineering at Stripe...',
+          painPoints: ['Global compliance scaling'],
+          talkingPoints: ['Reference recent billing expansion'],
+          personalizationHooks: ['Tech stack includes React, Ruby, Go'],
+          suggestedSubjectLine: 'Quick idea for Stripe billing infra',
+          suggestedOpener: 'Hi Jane, saw Stripe expanded global billing...',
+          qualificationScore: 9,
+        },
+        bundlePricing: {
+          bundlePriceUSD: 0.05,
+          standalonePriceUSD: 0.056,
+          savingsUSD: 0.006,
+          savingsPct: 10.7,
+          includedEndpoints: ['POST /api/v1/prospect', 'GET /api/v1/enrich/email/:email', 'GET /api/v1/enrich/email/:email'],
+        },
+        generatedAt: '2026-12-19T00:00:00Z',
+      },
+    },
+  }),
+
+  'POST /api/v1/bundle/recon': buildRouteConfig({
+    pricingKey: 'BUNDLE_RECON',
+    description:
+      'AiScale Account Reconnaissance Bundle (Save up to 33%): All-in-one B2B intelligence package combining multi-contact email enrichment (up to 5 contacts), B2B prospect dossier, and a live Competitor Intelligence Dossier (pricing page extraction + SWOT battlecard) in a single call.',
+    input: {
+      method: 'POST',
+      resource: '/api/v1/bundle/recon',
+      body: {
+        emails: ['jane@stripe.com', 'cto@stripe.com'],
+        domain: 'stripe.com',
+        competitorDomain: 'adyen.com',
+        goal: 'Pitch zero-account x402 USDC micropayments for AI agents',
+      },
+      schema: {
+        type: 'object',
+        properties: {
+          email: { type: 'string', description: 'Primary prospect email address' },
+          emails: {
+            type: 'array',
+            items: { type: 'string' },
+            maxItems: 5,
+            description: 'Up to 5 contact email addresses to enrich in parallel',
+          },
+          domain: { type: 'string', description: 'Target company domain (optional if business email is provided)' },
+          competitorDomain: { type: 'string', description: 'Optional competitor domain to analyze (defaults to target domain)' },
+          focusUrl: { type: 'string', description: 'Optional specific competitor page URL to extract' },
+          goal: { type: 'string', description: 'Optional outreach pitch context (max 400 chars)' },
+          yourProduct: { type: 'string', description: 'Optional product positioning for battlecard differentiation (max 400 chars)' },
+        },
+      },
+    },
+    output: {
+      example: {
+        targetDomain: 'stripe.com',
+        competitorDomain: 'adyen.com',
+        contacts: [{ email: 'jane@stripe.com', fullName: 'Jane Doe', company: 'Stripe', role: 'VP Engineering', confidence: 92 }],
+        prospect: {
+          contact: { email: 'jane@stripe.com', fullName: 'Jane Doe', role: 'VP Engineering' },
+          company: { domain: 'stripe.com', name: 'Stripe', industry: 'Financial Technology' },
+          recentNews: [{ title: 'Stripe expands global billing', source: 'Reuters', summary: '...' }],
+          dossier: { executiveSummary: '...', qualificationScore: 9 },
+        },
+        competitor: {
+          domain: 'adyen.com',
+          company: { domain: 'adyen.com', name: 'Adyen', industry: 'Financial Technology' },
+          extractedPage: { url: 'https://adyen.com/pricing', title: 'Adyen Pricing', facts: ['Interchange++ pricing'], wordCount: 820 },
+          dossier: { executiveSummary: '...', threatLevel: 'high', opportunitiesToWin: ['Lead with zero-account x402 micropayments'] },
+        },
+        reconSummary: {
+          accountName: 'Stripe',
+          primaryContactName: 'Jane Doe',
+          primaryContactRole: 'VP Engineering',
+          competitorAnalyzed: 'adyen.com',
+          threatLevel: 'high',
+          qualificationScore: 9,
+          topPersonalizationHooks: ['Tech stack includes React, Ruby, Go'],
+          recommendedWinningAngle: 'Lead with zero-account x402 micropayments',
+        },
+        bundlePricing: {
+          bundlePriceUSD: 0.12,
+          standalonePriceUSD: 0.156,
+          savingsUSD: 0.036,
+          savingsPct: 23.1,
+          includedEndpoints: ['POST /api/v1/prospect', 'GET /api/v1/enrich/email/:email', 'GET /api/v1/enrich/email/:email', 'POST /api/v1/competitor'],
+        },
+        generatedAt: '2026-12-19T00:00:00Z',
       },
     },
   }),

@@ -12,6 +12,10 @@ export const PRICING = {
   PROSPECT:     '40000',        // $0.04
   COMPETITOR:  '100000',        // $0.10
 
+  // Discounted Multi-Endpoint Workflow Bundles
+  BUNDLE_PROSPECT_ENRICH: '50000', // $0.05 (prospect $0.04 + up to 5 email enrichments $0.04 = up to $0.08 standalone)
+  BUNDLE_RECON:          '120000', // $0.12 (prospect $0.04 + competitor $0.10 + up to 5 email enrichments = $0.148–$0.18 standalone)
+
   // Sub-agents
   CONTRACT_ANALYZER: '100000', // $0.10
   CODE_REVIEWER:      '50000', // $0.05

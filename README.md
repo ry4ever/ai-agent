@@ -36,6 +36,8 @@ Restart your client, then ask it to `list_services` to discover everything avail
 
 | Tool | What it does | Price |
 |------|--------------|-------|
+| `run_account_recon_bundle` | **Discounted bundle (save up to 33%):** prospect dossier + up to 5 email enrichments + competitor battlecard | $0.12 |
+| `run_prospect_enrich_bundle` | **Discounted bundle (save up to 38%):** enrich up to 5 emails + full B2B prospect dossier | $0.05 |
 | `get_ticker_brief` | All-in-one ticker sentiment + news + catalysts + risks + executive brief | $0.02 |
 | `build_prospect_dossier` | B2B lead dossier: contact + company + tech stack + news + outreach opener | $0.04 |
 | `build_competitor_dossier` | Competitor battlecard: company + pricing page extraction + news + SWOT | $0.10 |
@@ -78,15 +80,15 @@ jobs:
           MCP_PRIVATE_KEY: ${{ secrets.AISCALE_WALLET_KEY }}
 ```
 
-### 2. B2B Sales Lead Enrichment & Competitor Battlecard (`$0.05` + `$0.10`)
-Qualify an inbound lead and generate a head-to-head battlecard with live pricing signals in two commands:
+### 2. B2B Sales Lead Enrichment & Competitor Battlecard (`$0.05` / `$0.12` bundles)
+Run discounted multi-endpoint bundles combining multi-contact email enrichment, prospect dossiers, and head-to-head competitor battlecards in a single call:
 
 ```bash
-# Full prospect dossier (contact + company + news + cold opener)
-MCP_PRIVATE_KEY=0x... aiscale-pay prospect jane@stripe.com --goal "Pitch usage-based API billing"
+# Multi-contact prospect + email enrichment bundle (up to 5 emails, save up to 38%)
+MCP_PRIVATE_KEY=0x... aiscale-pay prospect-enrich jane@stripe.com,cto@stripe.com --goal "Pitch usage-based API billing"
 
-# Competitor intelligence dossier (company + /pricing extraction + SWOT + battlecard)
-MCP_PRIVATE_KEY=0x... aiscale-pay competitor linear.app --product "AI-native issue tracker"
+# Full account recon bundle (prospect + emails + competitor SWOT battlecard, save up to 33%)
+MCP_PRIVATE_KEY=0x... aiscale-pay recon jane@stripe.com --competitor adyen.com --product "x402 agent micropayments"
 ```
 
 ### 3. Pre-Signature Contract Risk Audit (`$0.10`)

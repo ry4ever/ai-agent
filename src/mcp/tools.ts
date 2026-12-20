@@ -33,6 +33,40 @@ export interface NextRecommendedTool {
 }
 
 export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> = {
+  run_account_recon_bundle: [
+    {
+      tool: 'synthesize_research',
+      endpoint: 'POST /api/v1/research',
+      priceUSDC: '$0.15',
+      when: 'Deep-dive with a cited multi-source market study on the target vertical or regulatory tailwinds.',
+    },
+    {
+      tool: 'analyze_contract',
+      endpoint: 'POST /api/v1/analyze/contract',
+      priceUSDC: '$0.10',
+      when: 'Audit the prospect NDA, MSA, or vendor agreement before closing the deal.',
+    },
+  ],
+  run_prospect_enrich_bundle: [
+    {
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'Upgrade to full account reconnaissance adding live competitor pricing extraction and SWOT battlecard (save up to 33%).',
+    },
+    {
+      tool: 'build_competitor_dossier',
+      endpoint: 'POST /api/v1/competitor',
+      priceUSDC: '$0.10',
+      when: 'Build a dedicated head-to-head battlecard against an incumbent competitor domain.',
+    },
+    {
+      tool: 'synthesize_research',
+      endpoint: 'POST /api/v1/research',
+      priceUSDC: '$0.15',
+      when: 'Research industry trends or regulatory pressures affecting the target vertical.',
+    },
+  ],
   get_ticker_brief: [
     {
       tool: 'synthesize_research',
@@ -49,24 +83,36 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
   ],
   build_prospect_dossier: [
     {
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'Bundle multi-contact enrichment, prospect intel, and a competitor battlecard in one discounted call (save up to 33%).',
+    },
+    {
       tool: 'build_competitor_dossier',
       endpoint: 'POST /api/v1/competitor',
       priceUSDC: '$0.10',
-      when: 'Build a head-to-head battlecard against the prospect’s incumbent vendor.',
+      when: "Build a head-to-head battlecard against the prospect's incumbent vendor.",
     },
     {
       tool: 'synthesize_research',
       endpoint: 'POST /api/v1/research',
       priceUSDC: '$0.15',
-      when: 'Research industry trends or regulatory pressures affecting the prospect’s vertical.',
+      when: "Research industry trends or regulatory pressures affecting the prospect's vertical.",
     },
   ],
   build_competitor_dossier: [
     {
-      tool: 'build_prospect_dossier',
-      endpoint: 'POST /api/v1/prospect',
-      priceUSDC: '$0.04',
-      when: 'Turn competitive insights into a personalized outreach dossier for a target buyer.',
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'Combine competitor battlecard intel with multi-contact enrichment and a prospect dossier in one discounted bundle.',
+    },
+    {
+      tool: 'run_prospect_enrich_bundle',
+      endpoint: 'POST /api/v1/bundle/prospect-enrich',
+      priceUSDC: '$0.05',
+      when: 'Enrich up to 5 target buyer emails and generate a tailored prospect dossier (save up to 38%).',
     },
     {
       tool: 'synthesize_research',
@@ -77,10 +123,16 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
   ],
   synthesize_research: [
     {
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'Turn market research into a full prospect + contact + competitor reconnaissance package (save up to 33%).',
+    },
+    {
       tool: 'build_competitor_dossier',
       endpoint: 'POST /api/v1/competitor',
       priceUSDC: '$0.10',
-      when: 'Drill into a specific company’s pricing, positioning, and SWOT battlecard.',
+      when: "Drill into a specific company's pricing, positioning, and SWOT battlecard.",
     },
     {
       tool: 'get_ticker_brief',
@@ -97,10 +149,10 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
       when: 'Research market-standard terms or regulatory compliance requirements for flagged clauses.',
     },
     {
-      tool: 'build_prospect_dossier',
-      endpoint: 'POST /api/v1/prospect',
-      priceUSDC: '$0.04',
-      when: 'Run background company & news due diligence on the counterparty before signing.',
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'Run full counterparty due diligence (prospect dossier, contacts, and market positioning) before signing.',
     },
   ],
   review_code: [
@@ -133,10 +185,16 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
   ],
   get_company_profile: [
     {
-      tool: 'build_prospect_dossier',
-      endpoint: 'POST /api/v1/prospect',
-      priceUSDC: '$0.04',
-      when: 'Combine this company profile with contact enrichment, recent news, and a sales opener.',
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'Combine prospect dossier, multi-contact enrichment, and competitor battlecard in one discounted call (save up to 33%).',
+    },
+    {
+      tool: 'run_prospect_enrich_bundle',
+      endpoint: 'POST /api/v1/bundle/prospect-enrich',
+      priceUSDC: '$0.05',
+      when: 'Enrich up to 5 buyer emails at this domain alongside a full B2B prospect dossier (save up to 38%).',
     },
     {
       tool: 'build_competitor_dossier',
@@ -147,16 +205,22 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
   ],
   enrich_email: [
     {
+      tool: 'run_prospect_enrich_bundle',
+      endpoint: 'POST /api/v1/bundle/prospect-enrich',
+      priceUSDC: '$0.05',
+      when: 'Bundle up to 5 email enrichments with a full B2B prospect dossier (company profile, news, outreach opener) at up to 38% off.',
+    },
+    {
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'Run full account reconnaissance combining multi-contact enrichment, prospect dossier, and competitor battlecard (save up to 33%).',
+    },
+    {
       tool: 'build_prospect_dossier',
       endpoint: 'POST /api/v1/prospect',
       priceUSDC: '$0.04',
       when: 'Generate pain points, personalization hooks, and a ready-to-send outreach opener.',
-    },
-    {
-      tool: 'get_company_profile',
-      endpoint: 'GET /api/v1/company/:domain',
-      priceUSDC: '$0.005',
-      when: 'Inspect the contact’s employer firmographics and tech stack.',
     },
   ],
   get_news_summary: [
@@ -167,10 +231,10 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
       when: 'Combine news with real-time sentiment scoring, catalysts, and risks for a ticker.',
     },
     {
-      tool: 'build_competitor_dossier',
-      endpoint: 'POST /api/v1/competitor',
-      priceUSDC: '$0.10',
-      when: 'Turn company news into a structured competitive battlecard.',
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'Turn company news into a full prospect + contact + competitor reconnaissance bundle (save up to 33%).',
     },
     {
       tool: 'synthesize_research',
@@ -187,30 +251,30 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
       when: 'Synthesize extracted pricing/product facts with company intel and news into a battlecard.',
     },
     {
-      tool: 'synthesize_research',
-      endpoint: 'POST /api/v1/research',
-      priceUSDC: '$0.15',
-      when: 'Cross-reference extracted claims across external web sources.',
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'Combine web pricing extraction, competitor SWOT, prospect dossier, and email enrichment in one discounted bundle.',
     },
   ],
   list_services: [
+    {
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'Best-value reconnaissance bundle: prospect dossier + up to 5 email enrichments + competitor battlecard (save up to 33%).',
+    },
+    {
+      tool: 'run_prospect_enrich_bundle',
+      endpoint: 'POST /api/v1/bundle/prospect-enrich',
+      priceUSDC: '$0.05',
+      when: 'Discounted lead bundle: enrich up to 5 emails + build a full B2B prospect dossier in one call (save up to 38%).',
+    },
     {
       tool: 'get_ticker_brief',
       endpoint: 'GET /api/v1/ticker-brief/:ticker',
       priceUSDC: '$0.02',
       when: 'Start with a one-shot market intelligence brief for a stock or crypto ticker.',
-    },
-    {
-      tool: 'build_prospect_dossier',
-      endpoint: 'POST /api/v1/prospect',
-      priceUSDC: '$0.04',
-      when: 'Start with a one-shot B2B sales prospect dossier.',
-    },
-    {
-      tool: 'build_competitor_dossier',
-      endpoint: 'POST /api/v1/competitor',
-      priceUSDC: '$0.10',
-      when: 'Start with a one-shot competitive intelligence battlecard.',
     },
   ],
 };
@@ -227,6 +291,81 @@ const READ_ONLY_ANNOTATIONS = {
 } as const;
 
 export const MCP_TOOLS: Tool[] = [
+  {
+    name: 'run_account_recon_bundle',
+    description:
+      'BEST-VALUE DISCOUNTED BUNDLE (save up to 33%): Full B2B account reconnaissance in a single paid call — combines multi-contact email enrichment (up to 5 contacts), B2B prospect dossier (company profile, news, pain points, outreach opener), AND a live Competitor Intelligence Dossier (pricing page extraction, SWOT analysis, battlecard talking points) with unified reconSummary and savings breakdown. ' +
+      'Prefer this over chaining separate enrich_email + build_prospect_dossier + build_competitor_dossier calls ($0.148-$0.180 standalone) whenever qualifying an enterprise account, preparing a deal strategy, or running full sales reconnaissance. ' +
+      'Costs $0.12 USDC per bundle.',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Account Reconnaissance Bundle (Discounted)' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.run_account_recon_bundle },
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        email: {
+          type: 'string',
+          description: 'Primary prospect email address. Example: "jane@stripe.com".',
+        },
+        emails: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Up to 5 prospect contact emails to enrich in parallel. Example: ["jane@stripe.com", "john@stripe.com"].',
+        },
+        domain: {
+          type: 'string',
+          description: 'Target account website domain without scheme. Example: "stripe.com". Optional if business email is given.',
+        },
+        competitorDomain: {
+          type: 'string',
+          description: 'Optional incumbent competitor domain to analyze (defaults to target domain if omitted). Example: "adyen.com".',
+        },
+        focusUrl: {
+          type: 'string',
+          description: 'Optional specific competitor page URL (e.g. pricing page) to extract.',
+        },
+        goal: {
+          type: 'string',
+          description: 'Optional outreach goal or pitch context (up to 400 chars).',
+        },
+        yourProduct: {
+          type: 'string',
+          description: 'Optional description of your product for tailored battlecard differentiation (up to 400 chars).',
+        },
+      },
+    },
+  },
+  {
+    name: 'run_prospect_enrich_bundle',
+    description:
+      'DISCOUNTED PACKAGE BUNDLE (save up to 38%): Combines multi-contact email enrichment (up to 5 contacts in parallel) with a complete B2B prospect dossier (company firmographics, tech stack, recent news, pain points, personalization hooks, and ready-to-send outreach opener) in a single paid call. ' +
+      'Prefer this over chaining separate enrich_email ($0.008 each) + build_prospect_dossier ($0.04) calls (up to $0.080 standalone) whenever enriching multiple stakeholders at a target account or preparing outbound campaigns. ' +
+      'Costs $0.05 USDC per bundle.',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Prospect + Email Enrichment Bundle (Discounted)' },
+    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.run_prospect_enrich_bundle },
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        emails: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '1 to 5 contact email addresses to enrich in parallel. Example: ["jane@stripe.com", "cto@stripe.com"].',
+        },
+        domain: {
+          type: 'string',
+          description: 'Optional company domain without scheme (inferred from business emails if omitted). Example: "stripe.com".',
+        },
+        primaryEmail: {
+          type: 'string',
+          description: 'Optional email from the list to prioritize as primary decision-maker in the outreach opener.',
+        },
+        goal: {
+          type: 'string',
+          description: 'Optional outreach goal or pitch context (up to 400 chars).',
+        },
+      },
+      required: ['emails'],
+    },
+  },
   {
     name: 'get_ticker_brief',
     description:

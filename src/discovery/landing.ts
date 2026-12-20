@@ -439,12 +439,12 @@ ${ZEROCLICK_AGENT_CALLOUT}
   --context "Express auth handler"</div>
       </div>
       <div class="template-card">
-        <div class="template-meta"><span class="badge" style="background:#10b981">SALES</span><span class="price">$0.04–$0.10 <span class="currency">USDC</span></span></div>
+        <div class="template-meta"><span class="badge" style="background:#10b981">SALES</span><span class="price">$0.05–$0.12 <span class="currency">USDC</span></span></div>
         <h3>Sales Lead &amp; Competitor Battlecard</h3>
-        <p>Qualify B2B leads with contact + company + news dossiers, or tear down a rival's live pricing page &amp; SWOT.</p>
-        <div class="template-cmd">aiscale-pay prospect jane@stripe.com
-aiscale-pay competitor linear.app \
-  --product "AI issue tracker"</div>
+        <p>Run discounted multi-endpoint bundles combining multi-contact email enrichment, prospect dossiers, and competitor SWOT battlecards.</p>
+        <div class="template-cmd">aiscale-pay prospect-enrich jane@stripe.com,cto@stripe.com
+aiscale-pay recon jane@stripe.com \
+  --competitor adyen.com</div>
       </div>
       <div class="template-card">
         <div class="template-meta"><span class="badge" style="background:#f59e0b">LEGAL</span><span class="price">$0.10 <span class="currency">USDC</span></span></div>
@@ -537,6 +537,10 @@ npm install -g agent-services-platform
 
 <span class="dim"># Set your wallet key</span>
 <span class="hi">export MCP_PRIVATE_KEY=0xYOUR_PRIVATE_KEY</span>
+
+<span class="dim"># Discounted multi-endpoint workflow bundles (save up to 38%)</span>
+aiscale-pay recon jane@stripe.com --competitor adyen.com <span class="dim"># $0.12</span>
+aiscale-pay prospect-enrich jane@stripe.com,cto@stripe.com <span class="dim"># $0.05</span>
 
 <span class="dim"># High-value composite dossiers &amp; sub-agents</span>
 aiscale-pay ticker-brief NVDA                 <span class="dim"># $0.02</span>

@@ -1,7 +1,8 @@
 import { Request, Response } from 'express';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
-import { getCachedJson, setCachedJson } from '../../utils/cache';
+import { getOrComputeCachedJson } from '../../utils/cache';
+import { recordProviderCall } from '../../utils/provider-telemetry';
 import { logger } from '../../middleware/logger';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
@@ -23,15 +24,9 @@ export async function getSentimentData(req: Request, rawTicker: string): Promise
   const ticker = rawTicker.toUpperCase().trim();
   const cacheKey = `sentiment:${ticker}`;
 
-  const cached = await getCachedJson<SentimentResult>(cacheKey);
-  if (cached) {
-    return cached;
-  }
-
-  const result = await fetchSentiment(req, ticker);
-  await setCachedJson(cacheKey, CACHE_TTL, result);
-
-  return result;
+  return getOrComputeCachedJson<SentimentResult>(cacheKey, CACHE_TTL, () =>
+    fetchSentiment(req, ticker)
+  );
 }
 
 export async function sentimentHandler(req: Request, res: Response): Promise<void> {
@@ -64,6 +59,7 @@ async function fetchSentiment(req: Request, ticker: string): Promise<SentimentRe
 
   // Alpha Vantage News Sentiment API
   if (apiKey && apiKey !== 'your_alpha_vantage_key') {
+    const t0 = performance.now();
     try {
       const resp = await axios.get('https://www.alphavantage.co/query', {
         params: {
@@ -78,9 +74,29 @@ async function fetchSentiment(req: Request, ticker: string): Promise<SentimentRe
       const data = resp.data as AlphaVantageNewsResponse;
 
       if (data.feed && data.feed.length > 0) {
+        recordProviderCall({
+          provider: 'alpha_vantage',
+          endpoint: '/api/v1/sentiment',
+          ok: true,
+          latencyMs: performance.now() - t0,
+        });
         return parseAlphaVantageSentiment(ticker, data);
       }
+      recordProviderCall({
+        provider: 'alpha_vantage',
+        endpoint: '/api/v1/sentiment',
+        ok: false,
+        latencyMs: performance.now() - t0,
+        error: 'empty_feed_or_rate_limited',
+      });
     } catch (err) {
+      recordProviderCall({
+        provider: 'alpha_vantage',
+        endpoint: '/api/v1/sentiment',
+        ok: false,
+        latencyMs: performance.now() - t0,
+        error: err instanceof Error ? err.message : String(err),
+      });
       logger.warn('Alpha Vantage API failed, using fallback', { ticker, err });
     }
   }
@@ -141,6 +157,7 @@ async function scrapeAndScoreSentiment(req: Request, ticker: string): Promise<Se
   let finvizHtml = '';
   const headlines: string[] = [];
 
+  const finvizStart = performance.now();
   try {
     const resp = await axios.get(`https://finviz.com/quote.ashx?t=${encodeURIComponent(ticker)}`, {
       timeout: 8000,
@@ -157,12 +174,27 @@ async function scrapeAndScoreSentiment(req: Request, ticker: string): Promise<Se
         headlines.push(text);
       }
     });
+    recordProviderCall({
+      provider: 'finviz',
+      endpoint: '/api/v1/sentiment',
+      ok: headlines.length > 0,
+      latencyMs: performance.now() - finvizStart,
+      error: headlines.length > 0 ? undefined : 'no_headlines',
+    });
   } catch (err) {
+    recordProviderCall({
+      provider: 'finviz',
+      endpoint: '/api/v1/sentiment',
+      ok: false,
+      latencyMs: performance.now() - finvizStart,
+      error: err instanceof Error ? err.message : String(err),
+    });
     logger.warn('Finviz scrape failed', { ticker, err });
   }
 
   // Secondary free headline source: Yahoo Finance RSS
   if (headlines.length === 0) {
+    const yahooStart = performance.now();
     try {
       const rssResp = await axios.get(
         `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(ticker)}&region=US&lang=en-US`,
@@ -178,7 +210,21 @@ async function scrapeAndScoreSentiment(req: Request, ticker: string): Promise<Se
           headlines.push(text);
         }
       });
+      recordProviderCall({
+        provider: 'yahoo_rss',
+        endpoint: '/api/v1/sentiment',
+        ok: headlines.length > 0,
+        latencyMs: performance.now() - yahooStart,
+        error: headlines.length > 0 ? undefined : 'no_headlines',
+      });
     } catch (err) {
+      recordProviderCall({
+        provider: 'yahoo_rss',
+        endpoint: '/api/v1/sentiment',
+        ok: false,
+        latencyMs: performance.now() - yahooStart,
+        error: err instanceof Error ? err.message : String(err),
+      });
       logger.warn('Yahoo Finance RSS fetch failed', { ticker, err });
     }
   }

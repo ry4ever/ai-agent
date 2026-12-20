@@ -1,11 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import http from 'http';
+import express from 'express';
 import type { Request, Response } from 'express';
 import { MCP_TOOLS } from '../src/mcp/tools';
 import { buildLlmsTxt } from '../src/discovery/llms';
 import { landingHandler } from '../src/discovery/landing';
+import { openapiHandler } from '../src/discovery/openapi';
 import { routeConfigs } from '../src/config/x402-bazaar-config';
 import { sentimentHandler } from '../src/services/data-api/sentiment';
 import { companyHandler } from '../src/services/data-api/company';
+import { enrichHandler } from '../src/services/data-api/enrich';
+import {
+  nextRecommendedToolsHeader,
+  NEXT_RECOMMENDED_TOOLS_HEADER,
+  formatNextRecommendedToolsHeader,
+} from '../src/middleware/next-recommended-tools';
 import { clearMemoryCache } from '../src/utils/cache';
 
 const mockRedisGet = vi.fn();
@@ -31,36 +40,49 @@ function mockRes() {
 }
 
 describe('High-AOV composite discovery steering', () => {
-  it('places composite dossier tools at the top of MCP_TOOLS ahead of atomic tools', () => {
+  it('places discounted bundle and composite dossier tools at the top of MCP_TOOLS ahead of atomic tools', () => {
     const names = MCP_TOOLS.map((t) => t.name);
-    expect(names.slice(0, 3)).toEqual([
+    expect(names.slice(0, 5)).toEqual([
+      'run_account_recon_bundle',
+      'run_prospect_enrich_bundle',
       'get_ticker_brief',
       'build_prospect_dossier',
       'build_competitor_dossier',
     ]);
+    expect(names.indexOf('run_account_recon_bundle')).toBeLessThan(names.indexOf('enrich_email'));
+    expect(names.indexOf('run_prospect_enrich_bundle')).toBeLessThan(names.indexOf('enrich_email'));
     expect(names.indexOf('get_ticker_brief')).toBeLessThan(names.indexOf('get_sentiment'));
     expect(names.indexOf('build_prospect_dossier')).toBeLessThan(names.indexOf('get_company_profile'));
     expect(names.indexOf('build_competitor_dossier')).toBeLessThan(names.indexOf('extract_structured_data'));
   });
 
-  it('features composite dossiers ahead of atomic data APIs in llms.txt', () => {
+  it('features bundled workflows and composite dossiers ahead of atomic data APIs in llms.txt', () => {
     const txt = buildLlmsTxt();
+    const bundleIdx = txt.indexOf('## Bundled workflows');
     const compositeIdx = txt.indexOf('## Recommended composite dossiers');
     const atomicIdx = txt.indexOf('## Atomic Data APIs');
+    const prospectEnrichIdx = txt.indexOf('/api/v1/bundle/prospect-enrich');
+    const reconIdx = txt.indexOf('/api/v1/bundle/recon');
     const tickerBriefIdx = txt.indexOf('/api/v1/ticker-brief/:ticker');
     const prospectIdx = txt.indexOf('/api/v1/prospect');
     const competitorIdx = txt.indexOf('/api/v1/competitor');
     const sentimentIdx = txt.indexOf('/api/v1/sentiment/:ticker');
 
-    expect(compositeIdx).toBeGreaterThan(-1);
+    expect(bundleIdx).toBeGreaterThan(-1);
+    expect(compositeIdx).toBeGreaterThan(bundleIdx);
     expect(atomicIdx).toBeGreaterThan(compositeIdx);
+    expect(prospectEnrichIdx).toBeGreaterThan(bundleIdx);
+    expect(prospectEnrichIdx).toBeLessThan(compositeIdx);
+    expect(reconIdx).toBeGreaterThan(bundleIdx);
+    expect(reconIdx).toBeLessThan(compositeIdx);
+    expect(txt).toContain(NEXT_RECOMMENDED_TOOLS_HEADER);
     expect(tickerBriefIdx).toBeGreaterThan(compositeIdx);
     expect(tickerBriefIdx).toBeLessThan(sentimentIdx);
     expect(prospectIdx).toBeLessThan(sentimentIdx);
     expect(competitorIdx).toBeLessThan(sentimentIdx);
   });
 
-  it('aligns x402 Bazaar output examples with actual sub-agent handler JSON schemas', () => {
+  it('aligns x402 Bazaar output examples with actual sub-agent and bundle handler JSON schemas', () => {
     const getExample = (key: string) =>
       (routeConfigs[key].extensions?.bazaar as { info?: { output?: { example?: Record<string, unknown> } } })
         ?.info?.output?.example;
@@ -77,6 +99,25 @@ describe('High-AOV composite discovery steering', () => {
     expect(Object.keys(getExample('POST /api/v1/competitor') ?? {})).toEqual(
       expect.arrayContaining(['domain', 'company', 'extractedPage', 'recentNews', 'dossier', 'generatedAt'])
     );
+    expect(Object.keys(getExample('POST /api/v1/bundle/prospect-enrich') ?? {})).toEqual(
+      expect.arrayContaining(['domain', 'contacts', 'primaryContact', 'company', 'recentNews', 'dossier', 'bundlePricing', 'generatedAt'])
+    );
+    expect(Object.keys(getExample('POST /api/v1/bundle/recon') ?? {})).toEqual(
+      expect.arrayContaining(['targetDomain', 'competitorDomain', 'contacts', 'prospect', 'competitor', 'reconSummary', 'bundlePricing', 'generatedAt'])
+    );
+  });
+
+  it('documents X-Next-Recommended-Tools response header and bundle paths in /openapi.json', () => {
+    const res = mockRes();
+    openapiHandler({} as Request, res);
+    const spec = res.body as {
+      paths: Record<string, Record<string, { responses: Record<string, { headers?: Record<string, unknown> }> }>>;
+    };
+    expect(spec.paths['/api/v1/bundle/prospect-enrich']?.post).toBeDefined();
+    expect(spec.paths['/api/v1/bundle/recon']?.post).toBeDefined();
+    expect(
+      spec.paths['/api/v1/enrich/email/{email}']?.get?.responses?.['200']?.headers?.[NEXT_RECOMMENDED_TOOLS_HEADER]
+    ).toBeDefined();
   });
 
   it('renders concrete use-case templates on the landing page', () => {
@@ -169,5 +210,120 @@ describe('Composite follow-up hints on atomic endpoints', () => {
       priceUSDC: '$0.10',
       exampleBody: { domain: 'stripe.com' },
     });
+  });
+
+  it('includes suggestedNext bundle and prospect hints on GET /api/v1/enrich/email/:email', async () => {
+    mockRedisGet.mockResolvedValueOnce(
+      JSON.stringify({
+        email: 'jane@stripe.com',
+        firstName: 'Jane',
+        lastName: 'Doe',
+        fullName: 'Jane Doe',
+        company: 'Stripe',
+        role: 'VP Engineering',
+        linkedinUrl: 'https://linkedin.com/in/janedoe',
+        confidence: 92,
+        cachedAt: '2026-12-19T00:00:00.000Z',
+      })
+    );
+
+    const req = { params: { email: 'jane@stripe.com' } } as unknown as Request;
+    const res = mockRes();
+    await enrichHandler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    const body = res.body as {
+      email: string;
+      suggestedNext: Array<{ endpoint: string; mcpTool: string; priceUSDC: string; exampleBody: Record<string, unknown> }>;
+    };
+    expect(body.email).toBe('jane@stripe.com');
+    expect(body.suggestedNext[0]).toMatchObject({
+      endpoint: 'POST /api/v1/bundle/prospect-enrich',
+      mcpTool: 'run_prospect_enrich_bundle',
+      priceUSDC: '$0.05',
+      exampleBody: { emails: ['jane@stripe.com'] },
+    });
+    expect(body.suggestedNext[1]).toMatchObject({
+      endpoint: 'POST /api/v1/prospect',
+      mcpTool: 'build_prospect_dossier',
+      priceUSDC: '$0.04',
+      exampleBody: { email: 'jane@stripe.com' },
+    });
+  });
+});
+
+describe('X-Next-Recommended-Tools HTTP response header middleware', () => {
+  it('stamps X-Next-Recommended-Tools on 2xx API responses and omits it on 4xx/5xx or non-API routes', async () => {
+    const app = express();
+    app.use(nextRecommendedToolsHeader);
+    app.get('/api/v1/enrich/email/:email', (_req, res) => res.json({ email: 'jane@stripe.com' }));
+    app.post('/api/v1/prospect', (_req, res) => res.json({ ok: true }));
+    app.post('/api/v1/bundle/recon', (_req, res) => res.json({ ok: true }));
+    app.get('/api/v1/sentiment/:ticker', (req, res) => {
+      if (req.params.ticker === 'UNPAID') {
+        res.status(402).json({ error: 'Payment required' });
+        return;
+      }
+      res.json({ ticker: req.params.ticker });
+    });
+    app.get('/health', (_req, res) => res.json({ status: 'ok' }));
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Failed to bind');
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      // Atomic email enrichment guides into discounted prospect-enrich & recon bundles
+      const enrichRes = await fetch(`${base}/api/v1/enrich/email/jane@stripe.com`);
+      expect(enrichRes.status).toBe(200);
+      const enrichHeader = enrichRes.headers.get(NEXT_RECOMMENDED_TOOLS_HEADER);
+      expect(enrichHeader).toBeTruthy();
+      const enrichTools = JSON.parse(enrichHeader!) as Array<{ tool: string; endpoint: string; priceUSDC: string }>;
+      expect(enrichTools[0]).toMatchObject({
+        tool: 'run_prospect_enrich_bundle',
+        endpoint: 'POST /api/v1/bundle/prospect-enrich',
+        priceUSDC: '$0.05',
+      });
+      expect(enrichTools.map((t) => t.tool)).toContain('run_account_recon_bundle');
+
+      // Prospect guides into discounted recon bundle
+      const prospectRes = await fetch(`${base}/api/v1/prospect`, { method: 'POST' });
+      expect(prospectRes.status).toBe(200);
+      const prospectTools = JSON.parse(prospectRes.headers.get(NEXT_RECOMMENDED_TOOLS_HEADER)!) as Array<{ tool: string }>;
+      expect(prospectTools[0].tool).toBe('run_account_recon_bundle');
+
+      // Recon bundle guides into research/contract sub-agents
+      const reconRes = await fetch(`${base}/api/v1/bundle/recon`, { method: 'POST' });
+      expect(reconRes.status).toBe(200);
+      const reconTools = JSON.parse(reconRes.headers.get(NEXT_RECOMMENDED_TOOLS_HEADER)!) as Array<{ tool: string }>;
+      expect(reconTools.map((t) => t.tool)).toContain('synthesize_research');
+
+      // 402 unpaid probe must NOT carry recommendation header
+      const unpaidRes = await fetch(`${base}/api/v1/sentiment/UNPAID`);
+      expect(unpaidRes.status).toBe(402);
+      expect(unpaidRes.headers.get(NEXT_RECOMMENDED_TOOLS_HEADER)).toBeNull();
+
+      // Non-API route must NOT carry recommendation header
+      const healthRes = await fetch(`${base}/health`);
+      expect(healthRes.status).toBe(200);
+      expect(healthRes.headers.get(NEXT_RECOMMENDED_TOOLS_HEADER)).toBeNull();
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    }
+  });
+
+  it('sanitizes non-ASCII punctuation so Node HTTP header serialization never fails', () => {
+    const header = formatNextRecommendedToolsHeader([
+      {
+        tool: 'build_competitor_dossier',
+        endpoint: 'POST /api/v1/competitor',
+        priceUSDC: '$0.10',
+        when: 'Analyze the prospect\u2019s incumbent \u2014 fast.',
+      },
+    ]);
+    expect(/^[\x20-\x7E]+$/.test(header)).toBe(true);
+    expect(JSON.parse(header)[0].when).toBe("Analyze the prospect's incumbent - fast.");
   });
 });

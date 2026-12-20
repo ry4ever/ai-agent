@@ -3,7 +3,14 @@ import type { Request, Response } from 'express';
 import { ProspectRequestSchema, extractBusinessDomain, prospectHandler } from '../src/services/data-api/prospect';
 import { tickerBriefHandler } from '../src/services/data-api/ticker-brief';
 import { CompetitorRequestSchema, competitorHandler } from '../src/services/data-api/competitor';
+import {
+  ProspectEnrichBundleRequestSchema,
+  ReconBundleRequestSchema,
+  prospectEnrichBundleHandler,
+  reconBundleHandler,
+} from '../src/services/data-api/bundle';
 import { extractUrlData } from '../src/services/data-api/extract';
+import { getEmailEnrichmentData } from '../src/services/data-api/enrich';
 
 vi.mock('../src/utils/cache', () => ({
   hashCacheKey: vi.fn((prefix: string, payload: unknown) => `${prefix}:${JSON.stringify(payload)}`),
@@ -252,5 +259,186 @@ describe('POST /api/v1/competitor', () => {
     expect(mockedExtract).toHaveBeenNthCalledWith(1, req, 'https://acme.io/pricing');
     expect(mockedExtract).toHaveBeenNthCalledWith(2, req, 'https://acme.io');
     expect((res.body as { extractedPage: { url: string } }).extractedPage.url).toBe('https://acme.io');
+  });
+});
+
+describe('POST /api/v1/bundle/prospect-enrich', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('validates 1 to 5 email addresses and optional fields', () => {
+    expect(ProspectEnrichBundleRequestSchema.safeParse({}).success).toBe(false);
+    expect(ProspectEnrichBundleRequestSchema.safeParse({ emails: [] }).success).toBe(false);
+    expect(
+      ProspectEnrichBundleRequestSchema.safeParse({
+        emails: ['a@x.com', 'b@x.com', 'c@x.com', 'd@x.com', 'e@x.com', 'f@x.com'],
+      }).success
+    ).toBe(false);
+    expect(
+      ProspectEnrichBundleRequestSchema.safeParse({
+        emails: ['jane@stripe.com', 'john@stripe.com'],
+        goal: 'Pitch AI billing',
+      }).success
+    ).toBe(true);
+  });
+
+  it('enriches multiple deduplicated emails, builds prospect dossier, and calculates package discount', async () => {
+    const mockedEnrich = vi.mocked(getEmailEnrichmentData);
+    mockedEnrich
+      .mockResolvedValueOnce({
+        email: 'jane@stripe.com',
+        firstName: 'Jane',
+        lastName: 'Doe',
+        fullName: 'Jane Doe',
+        company: 'Stripe',
+        role: 'VP of Engineering',
+        linkedinUrl: 'https://linkedin.com/in/janedoe',
+        confidence: 92,
+        cachedAt: '2026-12-19T00:00:00.000Z',
+      })
+      .mockResolvedValueOnce({
+        email: 'john@stripe.com',
+        firstName: 'John',
+        lastName: 'Smith',
+        fullName: 'John Smith',
+        company: 'Stripe',
+        role: 'Staff Engineer',
+        linkedinUrl: 'https://linkedin.com/in/johnsmith',
+        confidence: 78,
+        cachedAt: '2026-12-19T00:00:00.000Z',
+      });
+
+    const req = {
+      body: {
+        emails: ['Jane@Stripe.com', 'john@stripe.com', 'jane@stripe.com'],
+        goal: 'Pitch x402 API billing',
+      },
+    } as unknown as Request;
+    const res = mockRes();
+    await prospectEnrichBundleHandler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(mockedEnrich).toHaveBeenCalledTimes(2);
+    const body = res.body as {
+      domain: string;
+      contacts: Array<{ email: string }>;
+      primaryContact: { email: string };
+      company: { domain: string; name: string };
+      recentNews: unknown[];
+      dossier: { suggestedSubjectLine: string; qualificationScore: number };
+      bundlePricing: {
+        bundlePriceUSD: number;
+        standalonePriceUSD: number;
+        savingsUSD: number;
+        savingsPct: number;
+        includedEndpoints: string[];
+      };
+    };
+    expect(body.domain).toBe('stripe.com');
+    expect(body.contacts).toHaveLength(2);
+    expect(body.primaryContact.email).toBe('jane@stripe.com');
+    expect(body.company).toMatchObject({ domain: 'stripe.com', name: 'Stripe' });
+    expect(body.recentNews).toHaveLength(1);
+    expect(body.dossier.suggestedSubjectLine).toContain('Stripe');
+    expect(body.bundlePricing).toEqual({
+      bundlePriceUSD: 0.05,
+      standalonePriceUSD: 0.056,
+      savingsUSD: 0.006,
+      savingsPct: 10.7,
+      includedEndpoints: [
+        'POST /api/v1/prospect',
+        'GET /api/v1/enrich/email/:email',
+        'GET /api/v1/enrich/email/:email',
+      ],
+    });
+  });
+});
+
+describe('POST /api/v1/bundle/recon', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('requires at least email, emails, or domain', () => {
+    expect(ReconBundleRequestSchema.safeParse({}).success).toBe(false);
+    expect(ReconBundleRequestSchema.safeParse({ email: 'jane@stripe.com' }).success).toBe(true);
+    expect(ReconBundleRequestSchema.safeParse({ domain: 'stripe.com' }).success).toBe(true);
+    expect(
+      ReconBundleRequestSchema.safeParse({
+        emails: ['jane@stripe.com', 'cto@stripe.com'],
+        competitorDomain: 'adyen.com',
+      }).success
+    ).toBe(true);
+  });
+
+  it('executes multi-contact enrichment, prospect dossier, and competitor battlecard at discounted package rate', async () => {
+    const req = {
+      body: {
+        emails: ['jane@stripe.com', 'cto@stripe.com'],
+        domain: 'stripe.com',
+        competitorDomain: 'adyen.com',
+        yourProduct: 'x402 micropayments for AI agents',
+      },
+    } as unknown as Request;
+    const res = mockRes();
+    await reconBundleHandler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    const body = res.body as {
+      targetDomain: string;
+      competitorDomain: string;
+      contacts: unknown[];
+      prospect: { company: { domain: string } };
+      competitor: { domain: string; dossier: { threatLevel: string } };
+      reconSummary: {
+        accountName: string;
+        competitorAnalyzed: string;
+        threatLevel: string;
+        recommendedWinningAngle: string;
+      };
+      bundlePricing: {
+        bundlePriceUSD: number;
+        standalonePriceUSD: number;
+        savingsUSD: number;
+        savingsPct: number;
+        includedEndpoints: string[];
+      };
+    };
+
+    expect(body.targetDomain).toBe('stripe.com');
+    expect(body.competitorDomain).toBe('adyen.com');
+    expect(body.contacts).toHaveLength(2);
+    expect(body.prospect.company.domain).toBe('stripe.com');
+    expect(body.competitor.domain).toBe('adyen.com');
+    expect(body.reconSummary).toMatchObject({
+      accountName: 'Stripe',
+      competitorAnalyzed: 'adyen.com',
+      threatLevel: body.competitor.dossier.threatLevel,
+    });
+    expect(body.reconSummary.recommendedWinningAngle.length).toBeGreaterThan(0);
+    // Standalone: $0.04 (prospect) + 2*$0.008 (enrich) + $0.10 (competitor) = $0.156 vs $0.12 bundle
+    expect(body.bundlePricing).toEqual({
+      bundlePriceUSD: 0.12,
+      standalonePriceUSD: 0.156,
+      savingsUSD: 0.036,
+      savingsPct: 23.1,
+      includedEndpoints: [
+        'POST /api/v1/prospect',
+        'GET /api/v1/enrich/email/:email',
+        'GET /api/v1/enrich/email/:email',
+        'POST /api/v1/competitor',
+      ],
+    });
+  });
+
+  it('defaults competitorDomain to the target business domain when omitted', async () => {
+    const req = {
+      body: { email: 'jane@stripe.com' },
+    } as unknown as Request;
+    const res = mockRes();
+    await reconBundleHandler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { targetDomain: string; competitorDomain: string; competitor: { domain: string } };
+    expect(body.targetDomain).toBe('stripe.com');
+    expect(body.competitorDomain).toBe('stripe.com');
+    expect(body.competitor.domain).toBe('stripe.com');
   });
 });

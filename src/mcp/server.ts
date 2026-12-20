@@ -177,6 +177,27 @@ async function callTool(
         });
         break;
       }
+      case 'run_prospect_enrich_bundle': {
+        response = await apiPost('/api/v1/bundle/prospect-enrich', {
+          emails: args.emails,
+          domain: args.domain,
+          primaryEmail: args.primaryEmail,
+          goal: args.goal,
+        });
+        break;
+      }
+      case 'run_account_recon_bundle': {
+        response = await apiPost('/api/v1/bundle/recon', {
+          email: args.email,
+          emails: args.emails,
+          domain: args.domain,
+          competitorDomain: args.competitorDomain,
+          focusUrl: args.focusUrl,
+          goal: args.goal,
+          yourProduct: args.yourProduct,
+        });
+        break;
+      }
       case 'list_services': {
         response = await apiGet('/.well-known/agent-services');
         break;

@@ -1,7 +1,8 @@
 import { Request, Response } from 'express';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
-import { getCachedJson, setCachedJson } from '../../utils/cache';
+import { getOrComputeCachedJson } from '../../utils/cache';
+import { recordProviderCall } from '../../utils/provider-telemetry';
 import { logger } from '../../middleware/logger';
 import { safeFetch } from '../../utils/ssrf-guard';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
@@ -28,15 +29,9 @@ export async function getCompanyData(req: Request, rawDomain: string): Promise<C
   const domain = rawDomain.toLowerCase().trim();
   const cacheKey = `company:${domain}`;
 
-  const cached = await getCachedJson<CompanyProfile>(cacheKey);
-  if (cached) {
-    return cached;
-  }
-
-  const result = await fetchCompanyProfile(req, domain);
-  await setCachedJson(cacheKey, CACHE_TTL, result);
-
-  return result;
+  return getOrComputeCachedJson<CompanyProfile>(cacheKey, CACHE_TTL, () =>
+    fetchCompanyProfile(req, domain)
+  );
 }
 
 export async function companyHandler(req: Request, res: Response): Promise<void> {
@@ -91,6 +86,7 @@ async function fetchCompanyProfile(req: Request, domain: string): Promise<Compan
   // Try Clearbit free tier
   const clearbitKey = process.env.CLEARBIT_API_KEY;
   if (clearbitKey && clearbitKey !== 'your_clearbit_key') {
+    const t0 = performance.now();
     try {
       const resp = await axios.get(`https://company.clearbit.com/v2/companies/find`, {
         params: { domain },
@@ -98,8 +94,21 @@ async function fetchCompanyProfile(req: Request, domain: string): Promise<Compan
         timeout: 8000,
       });
       const data = resp.data as ClearbitCompany;
+      recordProviderCall({
+        provider: 'clearbit',
+        endpoint: '/api/v1/company',
+        ok: true,
+        latencyMs: performance.now() - t0,
+      });
       return mapClearbitToProfile(domain, data);
     } catch (err) {
+      recordProviderCall({
+        provider: 'clearbit',
+        endpoint: '/api/v1/company',
+        ok: false,
+        latencyMs: performance.now() - t0,
+        error: err instanceof Error ? err.message : String(err),
+      });
       logger.warn('Clearbit API failed, falling back to scrape', { domain, err });
     }
   }
@@ -145,6 +154,7 @@ async function scrapeCompanyWebsite(
   domain: string,
   profile: CompanyProfile
 ): Promise<CompanyProfile> {
+  const scrapeStart = performance.now();
   try {
     const url = `https://${domain}`;
     const resp = await safeFetch(url, {
@@ -197,7 +207,21 @@ async function scrapeCompanyWebsite(
     if (geminiKey && bodyText.length > 40) {
       await enrichCompanyWithGemini(req, geminiKey, domain, profile, bodyText, techHints);
     }
+
+    recordProviderCall({
+      provider: 'web_scrape',
+      endpoint: '/api/v1/company',
+      ok: true,
+      latencyMs: performance.now() - scrapeStart,
+    });
   } catch (err) {
+    recordProviderCall({
+      provider: 'web_scrape',
+      endpoint: '/api/v1/company',
+      ok: false,
+      latencyMs: performance.now() - scrapeStart,
+      error: err instanceof Error ? err.message : String(err),
+    });
     logger.warn('Website scrape failed', { domain, err });
     profile.name = domain;
   }

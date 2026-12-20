@@ -168,6 +168,8 @@ describe('labelFor (service endpoint derivation)', () => {
     ['GET', '/api/v1/enrich/email/john@x.com', '/api/v1/enrich/email'],
     ['GET', '/api/v1/news/summary', '/api/v1/news/summary'],
     ['POST', '/api/v1/extract', '/api/v1/extract'],
+    ['POST', '/api/v1/bundle/prospect-enrich', '/api/v1/bundle/prospect-enrich'],
+    ['POST', '/api/v1/bundle/recon', '/api/v1/bundle/recon'],
     ['POST', '/api/v1/analyze/contract', '/api/v1/analyze/contract'],
     ['POST', '/api/v1/review/code', '/api/v1/review/code'],
     ['POST', '/api/v1/research', '/api/v1/research'],

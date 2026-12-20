@@ -1,11 +1,35 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import http from 'http';
 import express from 'express';
 import { MCP_TOOLS, getNextRecommendedTools } from '../src/mcp/tools';
-import { clearMemoryCache, getCachedJson, setCachedJson } from '../src/utils/cache';
+import {
+  clearMemoryCache,
+  getCachedJson,
+  setCachedJson,
+  getOrComputeCachedJson,
+  getCacheStats,
+} from '../src/utils/cache';
+import {
+  recordProviderCall,
+  getProviderTelemetrySummary,
+  clearProviderTelemetry,
+} from '../src/utils/provider-telemetry';
 import { requestLogger } from '../src/middleware/logger';
 import { normalizeCodeReviewResult } from '../src/services/sub-agents/code-reviewer';
-import { classifyAgentRetention } from '../src/admin/queries';
+import { normalizeExtractUrl, ExtractRequestSchema } from '../src/services/data-api/extract';
+import { createBillingMiddleware } from '../src/middleware/zeroclick-billing';
+import {
+  retentionTriggersHeader,
+  mintRetentionCreditToken,
+  verifyAndConsumeRetentionCredit,
+  resetRetentionStateForTests,
+  RETENTION_OFFER_HEADER,
+  RETENTION_CREDIT_TOKEN_HEADER,
+  RETENTION_CREDIT_REDEEMED_HEADER,
+  RETENTION_CREDIT_STATUS_HEADER,
+  X402_DISCOUNT_HEADER,
+} from '../src/middleware/retention-triggers';
+import { classifyAgentRetention, buildSingleCallDropoffReport } from '../src/admin/queries';
 import { renderAdminHubHtml } from '../src/admin/hub-ui';
 
 describe('MCP nextRecommendedTools metadata & annotations', () => {
@@ -145,10 +169,374 @@ describe('Admin Hub weekly churn monitor', () => {
     });
   });
 
-  it('renders weekly churn monitor controls in the Admin Hub UI', () => {
+  it('renders weekly churn monitor and single-call drop-off controls in the Admin Hub UI', () => {
     const html = renderAdminHubHtml();
     expect(html).toContain('Weekly Churn Monitor');
     expect(html).toContain('id="agents-retention-summary"');
     expect(html).toContain('id="agents-filter-status"');
+    expect(html).toContain('Single-Call Drop-Off Analysis');
+    expect(html).toContain('id="dropoff-summary"');
+    expect(html).toContain('id="dropoff-tbody"');
+  });
+
+  it('analyzes single-call drop-off patterns by entry endpoint and billing rail', () => {
+    const report = buildSingleCallDropoffReport(
+      [
+        {
+          agent_address: '0xsingle1',
+          total_requests: 1,
+          first_endpoint: '/api/v1/sentiment',
+          primary_rail: 'x402',
+          total_usdc: 0.002,
+          first_seen: '2026-12-10T00:00:00.000Z',
+          last_seen: '2026-12-10T00:00:00.000Z',
+        },
+        {
+          agent_address: '0xrepeat1',
+          total_requests: 5,
+          first_endpoint: '/api/v1/sentiment',
+          primary_rail: 'x402',
+          total_usdc: 0.08,
+          first_seen: '2026-12-08T00:00:00.000Z',
+          last_seen: '2026-12-17T00:00:00.000Z',
+        },
+        {
+          agent_address: '0xsingle2',
+          total_requests: 1,
+          first_endpoint: '/api/v1/extract',
+          primary_rail: 'zeroclick',
+          total_usdc: 0.004,
+          first_seen: '2026-12-12T00:00:00.000Z',
+          last_seen: '2026-12-12T00:00:00.000Z',
+        },
+        {
+          agent_address: '0xrepeat2',
+          total_requests: 3,
+          first_endpoint: '/api/v1/company',
+          primary_rail: 'x402',
+          total_usdc: 0.14,
+          first_seen: '2026-12-09T00:00:00.000Z',
+          last_seen: '2026-12-16T00:00:00.000Z',
+        },
+      ],
+      now
+    );
+
+    expect(report.total_agents).toBe(4);
+    expect(report.single_call_agents).toBe(2);
+    expect(report.repeat_agents).toBe(2);
+    expect(report.single_call_rate_pct).toBe(50);
+    expect(report.repeat_rate_pct).toBe(50);
+    expect(report.by_rail).toEqual({
+      x402: { single_call: 1, repeat: 2 },
+      zeroclick: { single_call: 1, repeat: 0 },
+    });
+
+    const extractRow = report.by_entry_endpoint.find((e) => e.endpoint === '/api/v1/extract');
+    const sentimentRow = report.by_entry_endpoint.find((e) => e.endpoint === '/api/v1/sentiment');
+    const companyRow = report.by_entry_endpoint.find((e) => e.endpoint === '/api/v1/company');
+    expect(extractRow).toMatchObject({
+      single_call_agents: 1,
+      dropoff_rate_pct: 100,
+      trial_credit_enabled: true,
+    });
+    expect(sentimentRow).toMatchObject({
+      total_first_time_agents: 2,
+      single_call_agents: 1,
+      converted_agents: 1,
+      dropoff_rate_pct: 50,
+      repeat_conversion_pct: 50,
+      trial_credit_enabled: true,
+    });
+    expect(companyRow).toMatchObject({
+      single_call_agents: 0,
+      converted_agents: 1,
+      repeat_conversion_pct: 100,
+      trial_credit_enabled: true,
+    });
+    expect(report.recent_single_call_agents).toHaveLength(2);
+    expect(report.recent_single_call_agents[0].agent_address).toBe('0xsingle2');
+  });
+});
+
+describe('Automated retention triggers & returning-agent trial credits', () => {
+  beforeEach(() => {
+    resetRetentionStateForTests();
+    clearMemoryCache();
+  });
+
+  function fakeX402PaymentHeader(from: string): string {
+    return Buffer.from(
+      JSON.stringify({ payload: { authorization: { from } } }),
+      'utf8'
+    ).toString('base64');
+  }
+
+  it('mints a single-use trial credit on call #1, redeems once on return, rejects replay & ineligible routes', async () => {
+    const paywallSpy = vi.fn((req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (req.headers['x-payment']) {
+        next();
+        return;
+      }
+      res.status(402).json({ error: 'Payment required' });
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use(retentionTriggersHeader);
+
+    app.get(
+      '/api/v1/sentiment/:ticker',
+      createBillingMiddleware('GET /api/v1/sentiment/:ticker', paywallSpy),
+      (req, res) => res.json({ ticker: req.params.ticker, score: 0.7 })
+    );
+    app.get(
+      '/api/v1/company/:domain',
+      createBillingMiddleware('GET /api/v1/company/:domain', paywallSpy),
+      (req, res) => res.json({ domain: req.params.domain, name: 'Stripe' })
+    );
+    app.post(
+      '/api/v1/extract',
+      createBillingMiddleware('POST /api/v1/extract', paywallSpy, ExtractRequestSchema),
+      (req, res) => res.json({ url: req.body.url, facts: ['ok'] })
+    );
+    app.post(
+      '/api/v1/research',
+      createBillingMiddleware('POST /api/v1/research', paywallSpy),
+      (_req, res) => res.json({ summary: 'deep research' })
+    );
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Bind failed');
+    const base = `http://127.0.0.1:${addr.port}`;
+    const wallet = '0xabc1234567890abcdef1234567890abcdef12345';
+
+    try {
+      // 1. Unpaid request receives 402 and NO credit token
+      const unpaid = await fetch(`${base}/api/v1/sentiment/NVDA`);
+      expect(unpaid.status).toBe(402);
+      expect(unpaid.headers.get(RETENTION_CREDIT_TOKEN_HEADER)).toBeNull();
+
+      // 2. First paid call receives signed trial credit token + X-Retention-Offer + X-X402-Discount
+      const firstPaid = await fetch(`${base}/api/v1/sentiment/NVDA`, {
+        headers: { 'x-payment': fakeX402PaymentHeader(wallet) },
+      });
+      expect(firstPaid.status).toBe(200);
+      const token = firstPaid.headers.get(RETENTION_CREDIT_TOKEN_HEADER);
+      expect(token).toBeTruthy();
+      expect(firstPaid.headers.get(X402_DISCOUNT_HEADER)).toContain('trial-credit=1');
+      const offer1 = JSON.parse(firstPaid.headers.get(RETENTION_OFFER_HEADER)!) as {
+        trigger: string;
+        sessionCalls: number;
+        creditToken: string;
+      };
+      expect(offer1.trigger).toBe('first_call_return_credit');
+      expect(offer1.sessionCalls).toBe(1);
+      expect(offer1.creditToken).toBe(token);
+
+      // 3. Ineligible expensive route (/api/v1/research) rejects trial credit and returns 402
+      const researchAttempt = await fetch(`${base}/api/v1/research`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-retention-credit': token!,
+        },
+        body: JSON.stringify({ question: 'test' }),
+      });
+      expect(researchAttempt.status).toBe(402);
+      expect(researchAttempt.headers.get(RETENTION_CREDIT_STATUS_HEADER)).toBe('route_not_eligible');
+
+      // 4. Malformed POST /api/v1/extract returns 400 WITHOUT burning the credit token
+      const badExtract = await fetch(`${base}/api/v1/extract`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-retention-credit': token!,
+        },
+        body: JSON.stringify({}),
+      });
+      expect(badExtract.status).toBe(400);
+
+      // 5. Valid returning call on /api/v1/company/stripe.com redeems the credit once,
+      //    bypasses x402 paywall, and upgrades session to repeat tier (no new free credit minted!)
+      const redeemed = await fetch(`${base}/api/v1/company/stripe.com`, {
+        headers: { 'x-retention-credit': token! },
+      });
+      expect(redeemed.status).toBe(200);
+      expect(redeemed.headers.get(RETENTION_CREDIT_REDEEMED_HEADER)).toBe('true');
+      expect(redeemed.headers.get(RETENTION_CREDIT_TOKEN_HEADER)).toBeNull();
+      const offer2 = JSON.parse(redeemed.headers.get(RETENTION_OFFER_HEADER)!) as {
+        trigger: string;
+        sessionCalls: number;
+      };
+      expect(offer2.trigger).toBe('repeat_agent_bundle_discount');
+      expect(offer2.sessionCalls).toBe(2);
+
+      // 6. Replaying the same credit token is rejected and hits 402
+      const replay = await fetch(`${base}/api/v1/company/stripe.com`, {
+        headers: { 'x-retention-credit': token! },
+      });
+      expect(replay.status).toBe(402);
+      expect(replay.headers.get(RETENTION_CREDIT_STATUS_HEADER)).toBe('already_used');
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    }
+  });
+
+  it('rejects expired, tampered, and agent-mismatched trial credit tokens', async () => {
+    const pastMs = Date.now() - 8 * 86_400 * 1000;
+    const expired = mintRetentionCreditToken('0xagent1', pastMs);
+    expect(await verifyAndConsumeRetentionCredit(expired.token, '0xagent1')).toEqual({
+      valid: false,
+      reason: 'expired',
+    });
+
+    const fresh = mintRetentionCreditToken('0xagent1');
+    expect(await verifyAndConsumeRetentionCredit(`${fresh.token}tampered`, '0xagent1')).toEqual({
+      valid: false,
+      reason: 'invalid_signature',
+    });
+    expect(await verifyAndConsumeRetentionCredit(fresh.token, '0xotheragent')).toEqual({
+      valid: false,
+      reason: 'agent_mismatch',
+    });
+  });
+});
+
+describe('Sub-50ms cache optimizations & observability', () => {
+  beforeEach(() => clearMemoryCache());
+
+  it('stamps X-Cache (HIT-L1/MISS) and Server-Timing with sub-50ms repeat latency', async () => {
+    const app = express();
+    app.use(requestLogger);
+    app.get('/api/v1/sentiment/:ticker', async (req, res) => {
+      const key = `sentiment:${req.params.ticker.toUpperCase()}`;
+      const data = await getOrComputeCachedJson(key, 300, async () => ({
+        ticker: req.params.ticker.toUpperCase(),
+        score: 0.85,
+      }));
+      res.json(data);
+    });
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Bind failed');
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const first = await fetch(`${base}/api/v1/sentiment/NVDA`);
+      expect(first.status).toBe(200);
+      expect(first.headers.get('x-cache')).toBe('MISS');
+
+      const t0 = performance.now();
+      const second = await fetch(`${base}/api/v1/sentiment/NVDA`);
+      const elapsedMs = performance.now() - t0;
+      expect(second.status).toBe(200);
+      expect(second.headers.get('x-cache')).toBe('HIT-L1');
+      expect(second.headers.get('server-timing')).toContain('cache;desc="HIT-L1"');
+      expect(elapsedMs).toBeLessThan(50);
+
+      const stats = getCacheStats();
+      expect(stats.l1Hits).toBeGreaterThanOrEqual(1);
+      expect(stats.misses).toBeGreaterThanOrEqual(1);
+      expect(stats.hitRatePct).toBeGreaterThan(0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    }
+  });
+
+  it('coalesces concurrent cache misses via singleflight getOrComputeCachedJson', async () => {
+    const compute = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+      return { value: 42 };
+    });
+
+    const results = await Promise.all([
+      getOrComputeCachedJson('company:stripe.com', 300, compute),
+      getOrComputeCachedJson('company:stripe.com', 300, compute),
+      getOrComputeCachedJson('company:stripe.com', 300, compute),
+    ]);
+
+    expect(compute).toHaveBeenCalledTimes(1);
+    expect(results).toEqual([{ value: 42 }, { value: 42 }, { value: 42 }]);
+  });
+
+  it('canonicalizes equivalent URLs in normalizeExtractUrl so repeat queries hit cache', () => {
+    expect(normalizeExtractUrl('https://Example.COM')).toBe('https://example.com/');
+    expect(normalizeExtractUrl('https://example.com/#section')).toBe('https://example.com/');
+    expect(normalizeExtractUrl('  https://example.com/pricing  ')).toBe('https://example.com/pricing');
+  });
+});
+
+describe('Upstream provider telemetry & X-Data-Provider header', () => {
+  beforeEach(() => {
+    clearMemoryCache();
+    clearProviderTelemetry();
+  });
+
+  it('tracks per-provider call volume, error rates, avg and p95 latency', () => {
+    recordProviderCall({ provider: 'alpha_vantage', endpoint: '/api/v1/sentiment', ok: false, latencyMs: 120, error: 'rate_limited' });
+    recordProviderCall({ provider: 'finviz', endpoint: '/api/v1/sentiment', ok: true, latencyMs: 85 });
+    recordProviderCall({ provider: 'finviz', endpoint: '/api/v1/sentiment', ok: true, latencyMs: 115 });
+    recordProviderCall({ provider: 'finviz', endpoint: '/api/v1/sentiment', ok: true, latencyMs: 250 });
+
+    const summary = getProviderTelemetrySummary();
+    const finviz = summary.find((s) => s.provider === 'finviz');
+    const av = summary.find((s) => s.provider === 'alpha_vantage');
+
+    expect(finviz).toMatchObject({
+      endpoint: '/api/v1/sentiment',
+      calls: 3,
+      successes: 3,
+      errors: 0,
+      errorRatePct: 0,
+      avgLatencyMs: 150,
+      p95LatencyMs: 250,
+      lastStatus: 'ok',
+      lastError: null,
+    });
+    expect(av).toMatchObject({
+      endpoint: '/api/v1/sentiment',
+      calls: 1,
+      errors: 1,
+      errorRatePct: 100,
+      lastStatus: 'error',
+      lastError: 'rate_limited',
+    });
+  });
+
+  it('stamps X-Data-Provider with the live provider on cache miss and "cache" on L1 cache hit', async () => {
+    const app = express();
+    app.use(requestLogger);
+    app.get('/api/v1/news/summary', async (_req, res) => {
+      const data = await getOrComputeCachedJson('news:ai', 60, async () => {
+        recordProviderCall({ provider: 'google_rss', endpoint: '/api/v1/news/summary', ok: true, latencyMs: 42 });
+        return { query: 'ai', summaries: [] };
+      });
+      res.json(data);
+    });
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Bind failed');
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const first = await fetch(`${base}/api/v1/news/summary`);
+      expect(first.status).toBe(200);
+      expect(first.headers.get('x-data-provider')).toBe('google_rss');
+      expect(first.headers.get('x-cache')).toBe('MISS');
+
+      const second = await fetch(`${base}/api/v1/news/summary`);
+      expect(second.status).toBe(200);
+      expect(second.headers.get('x-data-provider')).toBe('cache');
+      expect(second.headers.get('x-cache')).toBe('HIT-L1');
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    }
   });
 });

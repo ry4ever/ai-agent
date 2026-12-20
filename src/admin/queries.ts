@@ -5,6 +5,10 @@ import { getNetworkLabel } from '../config/network';
 import { getGeminiApiKey, getGeminiModels } from '../utils/gemini';
 import { isZeroClickConfigured } from '../middleware/zeroclick-billing';
 import { runHealthChecks, getUptimeSeconds, type HealthCheck } from '../discovery/health';
+import {
+  getProviderTelemetrySummary,
+  type ProviderMetricsSummary,
+} from '../utils/provider-telemetry';
 
 export type BillingRail = 'x402' | 'zeroclick';
 export type ProposalCategory = 'pricing' | 'growth' | 'retention' | 'cost' | 'product';
@@ -168,6 +172,173 @@ export interface PlatformReadiness {
   version: string;
   environment: string;
   health_checks: Record<string, HealthCheck>;
+  provider_telemetry?: ProviderMetricsSummary[];
+}
+
+export interface SingleCallEndpointDropoff {
+  endpoint: string;
+  total_first_time_agents: number;
+  single_call_agents: number;
+  converted_agents: number;
+  dropoff_rate_pct: number;
+  repeat_conversion_pct: number;
+  avg_first_spend_usd: number;
+  trial_credit_enabled: boolean;
+  recommended_trigger: string;
+}
+
+export interface RecentSingleCallAgent {
+  agent_address: string;
+  entry_endpoint: string;
+  primary_rail: BillingRail;
+  total_usdc: number;
+  last_seen: string;
+  days_since_last_seen: number | null;
+}
+
+export interface SingleCallDropoffReport {
+  total_agents: number;
+  single_call_agents: number;
+  repeat_agents: number;
+  single_call_rate_pct: number | null;
+  repeat_rate_pct: number | null;
+  by_entry_endpoint: SingleCallEndpointDropoff[];
+  by_rail: {
+    x402: { single_call: number; repeat: number };
+    zeroclick: { single_call: number; repeat: number };
+  };
+  recent_single_call_agents: RecentSingleCallAgent[];
+}
+
+export interface AgentCohortRow {
+  agent_address: string;
+  total_requests: number;
+  first_endpoint: string;
+  primary_rail: BillingRail;
+  total_usdc: number;
+  first_seen: string;
+  last_seen: string;
+}
+
+const TRIAL_CREDIT_ENTRY_ENDPOINTS = new Set([
+  '/api/v1/sentiment',
+  '/api/v1/extract',
+  '/api/v1/company',
+  '/api/v1/news/summary',
+  '/api/v1/enrich/email',
+]);
+
+function recommendedTriggerForEndpoint(endpoint: string): string {
+  switch (endpoint) {
+    case '/api/v1/sentiment':
+      return 'Auto 1st-call trial credit + X-Next-Recommended-Tools -> /api/v1/ticker-brief ($0.02)';
+    case '/api/v1/company':
+      return 'Auto 1st-call trial credit + X-X402-Discount -> /api/v1/bundle/recon ($0.12, 33% off)';
+    case '/api/v1/extract':
+      return 'Auto 1st-call trial credit + sub-50ms URL cache + /api/v1/competitor ($0.10)';
+    case '/api/v1/enrich/email':
+      return 'Auto 1st-call trial credit + /api/v1/bundle/prospect-enrich ($0.05, 38% off)';
+    case '/api/v1/news/summary':
+      return 'Auto 1st-call trial credit + /api/v1/ticker-brief ($0.02)';
+    default:
+      return 'Repeat-tier X-X402-Discount bundle offer + X-Next-Recommended-Tools';
+  }
+}
+
+/**
+ * Pure cohort analyzer that identifies where single-call agents drop off
+ * (by entry endpoint and billing rail) so Admin Hub and the AI advisor can
+ * target automated retention triggers at the highest-leverage funnels.
+ */
+export function buildSingleCallDropoffReport(
+  rows: AgentCohortRow[],
+  now = new Date()
+): SingleCallDropoffReport {
+  const endpointBuckets = new Map<
+    string,
+    { total: number; singleCall: number; converted: number; spendSum: number }
+  >();
+  const byRail = {
+    x402: { single_call: 0, repeat: 0 },
+    zeroclick: { single_call: 0, repeat: 0 },
+  };
+  const singleCallAgentsList: RecentSingleCallAgent[] = [];
+
+  let singleCallTotal = 0;
+  let repeatTotal = 0;
+
+  for (const row of rows) {
+    const endpoint = row.first_endpoint || 'unknown';
+    const isSingle = row.total_requests <= 1;
+    const railKey: BillingRail = row.primary_rail === 'zeroclick' ? 'zeroclick' : 'x402';
+
+    const bucket = endpointBuckets.get(endpoint) ?? {
+      total: 0,
+      singleCall: 0,
+      converted: 0,
+      spendSum: 0,
+    };
+    bucket.total += 1;
+    bucket.spendSum += row.total_usdc;
+    if (isSingle) {
+      bucket.singleCall += 1;
+      singleCallTotal += 1;
+      byRail[railKey].single_call += 1;
+      const ret = classifyAgentRetention({
+        total_requests: row.total_requests,
+        last_seen: row.last_seen,
+        now,
+      });
+      singleCallAgentsList.push({
+        agent_address: row.agent_address,
+        entry_endpoint: endpoint,
+        primary_rail: railKey,
+        total_usdc: roundUsd(row.total_usdc),
+        last_seen: row.last_seen,
+        days_since_last_seen: ret.days_since_last_seen,
+      });
+    } else {
+      bucket.converted += 1;
+      repeatTotal += 1;
+      byRail[railKey].repeat += 1;
+    }
+    endpointBuckets.set(endpoint, bucket);
+  }
+
+  const totalAgents = rows.length;
+  const byEntryEndpoint: SingleCallEndpointDropoff[] = Array.from(endpointBuckets.entries())
+    .map(([endpoint, b]) => ({
+      endpoint,
+      total_first_time_agents: b.total,
+      single_call_agents: b.singleCall,
+      converted_agents: b.converted,
+      dropoff_rate_pct: b.total > 0 ? Math.round((b.singleCall / b.total) * 10_000) / 100 : 0,
+      repeat_conversion_pct: b.total > 0 ? Math.round((b.converted / b.total) * 10_000) / 100 : 0,
+      avg_first_spend_usd: b.total > 0 ? roundUsd(b.spendSum / b.total) : 0,
+      trial_credit_enabled: TRIAL_CREDIT_ENTRY_ENDPOINTS.has(endpoint),
+      recommended_trigger: recommendedTriggerForEndpoint(endpoint),
+    }))
+    .sort(
+      (a, b) =>
+        b.single_call_agents - a.single_call_agents ||
+        b.dropoff_rate_pct - a.dropoff_rate_pct ||
+        b.total_first_time_agents - a.total_first_time_agents
+    );
+
+  singleCallAgentsList.sort((a, b) => Date.parse(b.last_seen || '0') - Date.parse(a.last_seen || '0'));
+
+  return {
+    total_agents: totalAgents,
+    single_call_agents: singleCallTotal,
+    repeat_agents: repeatTotal,
+    single_call_rate_pct:
+      totalAgents > 0 ? Math.round((singleCallTotal / totalAgents) * 10_000) / 100 : null,
+    repeat_rate_pct:
+      totalAgents > 0 ? Math.round((repeatTotal / totalAgents) * 10_000) / 100 : null,
+    by_entry_endpoint: byEntryEndpoint,
+    by_rail: byRail,
+    recent_single_call_agents: singleCallAgentsList.slice(0, 10),
+  };
 }
 
 export interface AdminReport {
@@ -183,6 +354,7 @@ export interface AdminReport {
   };
   endpoints: EndpointPerformance[];
   top_agents: TopAgentSummary[];
+  single_call_dropoff?: SingleCallDropoffReport;
   cost_providers: CostProviderSummary[];
   platform: PlatformReadiness;
 }
@@ -348,6 +520,7 @@ export async function getAdminReport(days = 30): Promise<AdminReport> {
     railRes,
     endpointRes,
     topAgentsRes,
+    cohortRes,
     costProviderRes,
     healthChecks,
   ] = await Promise.all([
@@ -411,6 +584,41 @@ export async function getAdminReport(days = 30): Promise<AdminReport> {
        SELECT * FROM agent_agg
        ORDER BY total_usdc DESC, total_requests DESC
        LIMIT 15`,
+      [currentStart.toISOString()]
+    ),
+    db.query(
+      `WITH ranked AS (
+         SELECT
+           agent_address,
+           service_endpoint,
+           ${RAIL_SQL} AS rail,
+           amount_usdc,
+           timestamp,
+           ROW_NUMBER() OVER (PARTITION BY agent_address ORDER BY timestamp ASC) AS rn
+         FROM transactions
+         WHERE timestamp >= $1
+       ),
+       agg AS (
+         SELECT
+           agent_address,
+           COUNT(*)::int AS total_requests,
+           COALESCE(SUM(amount_usdc), 0) AS total_usdc,
+           MIN(timestamp) AS first_seen,
+           MAX(timestamp) AS last_seen,
+           MODE() WITHIN GROUP (ORDER BY rail) AS primary_rail
+         FROM ranked
+         GROUP BY agent_address
+       )
+       SELECT
+         a.agent_address,
+         a.total_requests,
+         a.total_usdc,
+         a.first_seen,
+         a.last_seen,
+         a.primary_rail,
+         f.service_endpoint AS first_endpoint
+       FROM agg a
+       LEFT JOIN ranked f ON f.agent_address = a.agent_address AND f.rn = 1`,
       [currentStart.toISOString()]
     ),
     db.query(
@@ -604,6 +812,19 @@ export async function getAdminReport(days = 30): Promise<AdminReport> {
     };
   });
 
+  const singleCallDropoff = buildSingleCallDropoffReport(
+    cohortRes.rows.map((r) => ({
+      agent_address: r.agent_address,
+      total_requests: parseInt(r.total_requests, 10) || 0,
+      first_endpoint: r.first_endpoint ?? 'unknown',
+      primary_rail: r.primary_rail === 'zeroclick' ? 'zeroclick' : 'x402',
+      total_usdc: parseFloat(r.total_usdc) || 0,
+      first_seen: r.first_seen ? new Date(r.first_seen).toISOString() : '',
+      last_seen: r.last_seen ? new Date(r.last_seen).toISOString() : '',
+    })),
+    now
+  );
+
   const costProviders: CostProviderSummary[] = costProviderRes.rows.map((r) => ({
     provider: r.provider,
     source: r.source,
@@ -629,6 +850,7 @@ export async function getAdminReport(days = 30): Promise<AdminReport> {
     version: process.env.npm_package_version ?? '1.1.0',
     environment: process.env.NODE_ENV ?? 'development',
     health_checks: healthChecks,
+    provider_telemetry: getProviderTelemetrySummary(),
   };
 
   return {
@@ -641,6 +863,7 @@ export async function getAdminReport(days = 30): Promise<AdminReport> {
     by_rail: byRail,
     endpoints,
     top_agents: topAgents,
+    single_call_dropoff: singleCallDropoff,
     cost_providers: costProviders,
     platform,
   };

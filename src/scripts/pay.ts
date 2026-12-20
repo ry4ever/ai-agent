@@ -87,6 +87,20 @@ const SERVICES: Record<string, ServiceDef> = {
     argName: 'domain',
     description: 'Competitor intelligence dossier & battlecard from domain',
   },
+  'prospect-enrich': {
+    method: 'POST',
+    path: () => '/api/v1/bundle/prospect-enrich',
+    price: '$0.05',
+    argName: 'emails',
+    description: 'Discounted bundle: enrich up to 5 emails + B2B prospect dossier (save up to 38%)',
+  },
+  recon: {
+    method: 'POST',
+    path: () => '/api/v1/bundle/recon',
+    price: '$0.12',
+    argName: 'email-or-domain',
+    description: 'Discounted full account recon: prospect + up to 5 email enrichments + competitor battlecard',
+  },
   contract: {
     method: 'POST',
     path: () => '/api/v1/analyze/contract',
@@ -127,6 +141,8 @@ function showHelp(): void {
     ticker-brief <ticker>  Composite ticker brief ($0.02) e.g: NVDA
     prospect <email|domain> B2B prospect dossier ($0.04)  e.g: jane@stripe.com
     competitor <domain>     Competitor dossier ($0.10)    e.g: stripe.com
+    prospect-enrich <e1,e2> Prospect + up to 5 email bundle ($0.05, save up to 38%)
+    recon <email|domain>    Full account recon bundle ($0.12, save up to 33%)
     contract  [text|--file|--url]  Contract analysis ($0.10)
     code      [code|--file]        Code review ($0.05)
     research  <question>    Research brief ($0.15)
@@ -139,8 +155,11 @@ function showHelp(): void {
     --depth <mode>   Research depth: quick|standard|deep
     --language <l>   Code language hint (for code review)
     --context <txt>  Code review intent context
-    --goal <txt>     Outreach pitch context (for prospect)
-    --product <txt>  Your product positioning (for competitor)
+    --goal <txt>     Outreach pitch context (for prospect / bundles)
+    --product <txt>  Your product positioning (for competitor / recon)
+    --emails <list>  Comma-separated emails (up to 5, for prospect-enrich / recon)
+    --domain <dom>   Target company domain (for prospect-enrich / recon)
+    --competitor <d> Competitor domain to analyze (for recon)
 
   Environment:
     MCP_PRIVATE_KEY   Wallet private key (0x...)
@@ -313,6 +332,41 @@ async function main(): Promise<void> {
     } else if (serviceName === 'competitor') {
       body.domain = argValue;
       if (urlArg) body.focusUrl = urlArg;
+      const product = readFlag(args, '--product');
+      if (product) body.yourProduct = product;
+    } else if (serviceName === 'prospect-enrich') {
+      const emailsFlag = readFlag(args, '--emails');
+      const rawEmails = (emailsFlag ?? argValue)
+        .split(',')
+        .map((e) => e.trim())
+        .filter(Boolean);
+      body.emails = rawEmails;
+      const dom = readFlag(args, '--domain');
+      if (dom) body.domain = dom;
+      const goal = readFlag(args, '--goal');
+      if (goal) body.goal = goal;
+    } else if (serviceName === 'recon') {
+      const emailsFlag = readFlag(args, '--emails');
+      if (emailsFlag) {
+        body.emails = emailsFlag
+          .split(',')
+          .map((e) => e.trim())
+          .filter(Boolean);
+      }
+      if (argValue && !argValue.startsWith('--')) {
+        if (argValue.includes('@')) {
+          body.email = argValue;
+        } else {
+          body.domain = argValue;
+        }
+      }
+      const dom = readFlag(args, '--domain');
+      if (dom) body.domain = dom;
+      const comp = readFlag(args, '--competitor');
+      if (comp) body.competitorDomain = comp;
+      if (urlArg) body.focusUrl = urlArg;
+      const goal = readFlag(args, '--goal');
+      if (goal) body.goal = goal;
       const product = readFlag(args, '--product');
       if (product) body.yourProduct = product;
     }

@@ -81,6 +81,20 @@ export const ZEROCLICK_ROUTES = {
     pricingKey: 'COMPETITOR',
     endpointLabel: '/api/v1/competitor',
   },
+  'POST /api/v1/bundle/prospect-enrich': {
+    serviceSlug: 'prospect-enrich-bundle',
+    meterSlug: ZEROCLICK_DEFAULT_METER_SLUG,
+    quantity: 1,
+    pricingKey: 'BUNDLE_PROSPECT_ENRICH',
+    endpointLabel: '/api/v1/bundle/prospect-enrich',
+  },
+  'POST /api/v1/bundle/recon': {
+    serviceSlug: 'account-recon-bundle',
+    meterSlug: ZEROCLICK_DEFAULT_METER_SLUG,
+    quantity: 1,
+    pricingKey: 'BUNDLE_RECON',
+    endpointLabel: '/api/v1/bundle/recon',
+  },
   'POST /api/v1/analyze/contract': {
     serviceSlug: 'contract-analysis',
     meterSlug: ZEROCLICK_DEFAULT_METER_SLUG,

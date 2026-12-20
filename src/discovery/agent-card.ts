@@ -25,6 +25,32 @@ export function agentCardHandler(_req: Request, res: Response): void {
     defaultOutputModes: ['application/json'],
     skills: [
       {
+        id: 'account_recon_bundle',
+        name: 'Account Reconnaissance Bundle (Discounted)',
+        description:
+          'Best-value multi-endpoint reconnaissance bundle (save up to 33%): combines multi-contact email enrichment (up to 5 contacts), B2B prospect dossier, and a live Competitor Intelligence Dossier (pricing extraction + SWOT battlecard) in one call.',
+        tags: ['bundle', 'recon', 'sales', 'prospecting', 'competitor', 'enrichment', 'b2b'],
+        examples: [
+          'Run full account recon for jane@stripe.com and compare against adyen.com',
+          'Enrich team emails at linear.app and build prospect + competitor battlecard',
+        ],
+        inputModes: ['application/json', 'text/plain'],
+        outputModes: ['application/json'],
+      },
+      {
+        id: 'prospect_enrich_bundle',
+        name: 'Prospect + Email Enrichment Bundle (Discounted)',
+        description:
+          'Discounted package bundle (save up to 38%): enriches up to 5 prospect emails in parallel and builds a full B2B prospect dossier (company profile, recent news, pain points, outreach opener) in one call.',
+        tags: ['bundle', 'sales', 'leads', 'prospecting', 'email', 'enrichment', 'b2b'],
+        examples: [
+          'Enrich jane@stripe.com and john@stripe.com and build a prospect dossier',
+          'Run prospect + email enrichment bundle for target stakeholders at vercel.com',
+        ],
+        inputModes: ['application/json', 'text/plain'],
+        outputModes: ['application/json'],
+      },
+      {
         id: 'ticker_brief',
         name: 'Composite Ticker Market Brief',
         description:
@@ -206,6 +232,8 @@ export function agentCardHandler(_req: Request, res: Response): void {
         ticker_brief:          { price: `$${microToUSD(PRICING.TICKER_BRIEF)}`,       amountRaw: PRICING.TICKER_BRIEF,       endpoint: 'GET /api/v1/ticker-brief/:ticker' },
         prospect_dossier:      { price: `$${microToUSD(PRICING.PROSPECT)}`,           amountRaw: PRICING.PROSPECT,           endpoint: 'POST /api/v1/prospect' },
         competitor_dossier:    { price: `$${microToUSD(PRICING.COMPETITOR)}`,         amountRaw: PRICING.COMPETITOR,         endpoint: 'POST /api/v1/competitor' },
+        prospect_enrich_bundle:{ price: `$${microToUSD(PRICING.BUNDLE_PROSPECT_ENRICH)}`, amountRaw: PRICING.BUNDLE_PROSPECT_ENRICH, endpoint: 'POST /api/v1/bundle/prospect-enrich' },
+        account_recon_bundle:  { price: `$${microToUSD(PRICING.BUNDLE_RECON)}`,       amountRaw: PRICING.BUNDLE_RECON,       endpoint: 'POST /api/v1/bundle/recon' },
         contract_analyzer:     { price: `$${microToUSD(PRICING.CONTRACT_ANALYZER)}`,  amountRaw: PRICING.CONTRACT_ANALYZER,  endpoint: 'POST /api/v1/analyze/contract' },
         code_reviewer:         { price: `$${microToUSD(PRICING.CODE_REVIEWER)}`,      amountRaw: PRICING.CODE_REVIEWER,      endpoint: 'POST /api/v1/review/code' },
         research_synthesizer:  { price: `$${microToUSD(PRICING.RESEARCH_SYNTH)}`,     amountRaw: PRICING.RESEARCH_SYNTH,     endpoint: 'POST /api/v1/research' },

@@ -19,6 +19,13 @@ export function getRedisClient(): Redis | null {
       // falls back to origin, rate limiter fails open), so a short queue
       // avoids spurious error logs during normal Redis flaps.
       enableOfflineQueue: true,
+      // Batch concurrent Redis commands within the same event-loop tick into a
+      // single pipeline round-trip and disable Nagle's algorithm so L2 cache
+      // hits stay well below our 50ms latency budget.
+      enableAutoPipelining: true,
+      noDelay: true,
+      keepAlive: 10_000,
+      connectTimeout: 2_000,
       retryStrategy: (times) => {
         if (times > 10) {
           logger.warn('Redis retry limit reached — backing off for 30s');

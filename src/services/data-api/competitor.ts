@@ -69,6 +69,66 @@ async function fetchCompetitorPage(
   });
 }
 
+export interface CompetitorInput {
+  domain: string;
+  focusUrl?: string;
+  yourProduct?: string;
+}
+
+export async function buildCompetitorData(
+  req: Request,
+  input: CompetitorInput
+): Promise<CompetitorResult> {
+  const { domain, focusUrl, yourProduct } = input;
+  const normalizedDomain = domain.toLowerCase().trim();
+
+  const cacheKey = hashCacheKey('competitor', {
+    domain: normalizedDomain,
+    focusUrl: focusUrl ?? null,
+    yourProduct: yourProduct ?? null,
+  });
+
+  const cached = await getCachedJson<CompetitorResult>(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const [company, extractedPage] = await Promise.all([
+    getCompanyData(req, normalizedDomain).catch(() => null),
+    fetchCompetitorPage(req, normalizedDomain, focusUrl),
+  ]);
+
+  const newsQuery =
+    company?.name && company.name !== normalizedDomain
+      ? company.name
+      : normalizedDomain;
+
+  const newsResult = await getNewsSummaryData(req, newsQuery).catch(() => ({
+    summaries: [] as NewsSummary[],
+  }));
+  const recentNews = newsResult.summaries.slice(0, 5);
+
+  const dossier = await synthesizeCompetitorDossier(req, {
+    domain: normalizedDomain,
+    company,
+    extractedPage,
+    recentNews,
+    yourProduct,
+  });
+
+  const result: CompetitorResult = {
+    domain: normalizedDomain,
+    company,
+    extractedPage,
+    recentNews,
+    dossier,
+    generatedAt: new Date().toISOString(),
+  };
+
+  await setCachedJson(cacheKey, CACHE_TTL, result);
+  return result;
+}
+
 export async function competitorHandler(req: Request, res: Response): Promise<void> {
   const parseResult = CompetitorRequestSchema.safeParse(req.body);
   if (!parseResult.success) {
@@ -78,52 +138,8 @@ export async function competitorHandler(req: Request, res: Response): Promise<vo
 
   const { domain, focusUrl, yourProduct } = parseResult.data;
 
-  const cacheKey = hashCacheKey('competitor', {
-    domain,
-    focusUrl: focusUrl ?? null,
-    yourProduct: yourProduct ?? null,
-  });
-
-  const cached = await getCachedJson<CompetitorResult>(cacheKey);
-  if (cached) {
-    res.json(cached);
-    return;
-  }
-
   try {
-    const [company, extractedPage] = await Promise.all([
-      getCompanyData(req, domain).catch(() => null),
-      fetchCompetitorPage(req, domain, focusUrl),
-    ]);
-
-    const newsQuery =
-      company?.name && company.name !== domain
-        ? company.name
-        : domain;
-
-    const newsResult = await getNewsSummaryData(req, newsQuery).catch(() => ({
-      summaries: [] as NewsSummary[],
-    }));
-    const recentNews = newsResult.summaries.slice(0, 5);
-
-    const dossier = await synthesizeCompetitorDossier(req, {
-      domain,
-      company,
-      extractedPage,
-      recentNews,
-      yourProduct,
-    });
-
-    const result: CompetitorResult = {
-      domain,
-      company,
-      extractedPage,
-      recentNews,
-      dossier,
-      generatedAt: new Date().toISOString(),
-    };
-
-    await setCachedJson(cacheKey, CACHE_TTL, result);
+    const result = await buildCompetitorData(req, { domain, focusUrl, yourProduct });
     res.json(result);
   } catch (err) {
     logger.error('Competitor dossier failed', { domain, err });

@@ -7,9 +7,25 @@ import { serializeError } from '../../utils/serialize-error';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
-import { getCachedJson, hashCacheKey, setCachedJson } from '../../utils/cache';
+import { getCachedJson, getOrComputeCachedJson, hashCacheKey, setCachedJson } from '../../utils/cache';
 
 const CACHE_TTL = 3600; // 1 hour
+
+/**
+ * Canonicalizes a URL for cache key matching so equivalent repeat queries
+ * (e.g. `https://example.com` vs `https://example.com/` or uppercase host)
+ * share the same L1/L2 cache entry.
+ */
+export function normalizeExtractUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  try {
+    const parsed = new URL(trimmed);
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return trimmed;
+  }
+}
 
 export const ExtractRequestSchema = z.object({
   url: z.string().url().optional(),
@@ -40,30 +56,26 @@ export interface ExtractResult {
  * cheerio + Gemini pipeline, and Redis cache as POST /api/v1/extract.
  */
 export async function extractUrlData(req: Request, url: string): Promise<ExtractResult> {
-  const cacheKey = hashCacheKey('extract', { url, html: null });
-  const cached = await getCachedJson<ExtractResult>(cacheKey);
-  if (cached) {
-    return cached;
-  }
+  const normalizedUrl = normalizeExtractUrl(url);
+  const cacheKey = hashCacheKey('extract', { url: normalizedUrl, html: null });
+  return getOrComputeCachedJson(cacheKey, CACHE_TTL, async () => {
+    const resp = await safeFetch(url, {
+      timeout: 15000,
+      maxRedirects: 5,
+      responseType: 'text',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; AgentBot/1.0)',
+        Accept: 'text/html,application/xhtml+xml,*/*',
+      },
+      validateStatus: () => true,
+    });
 
-  const resp = await safeFetch(url, {
-    timeout: 15000,
-    maxRedirects: 5,
-    responseType: 'text',
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (compatible; AgentBot/1.0)',
-      Accept: 'text/html,application/xhtml+xml,*/*',
-    },
-    validateStatus: () => true,
+    if (resp.status >= 400) {
+      throw new Error(`Target URL returned HTTP ${resp.status}`);
+    }
+
+    return extractStructuredData(req, url, resp.data as string);
   });
-
-  if (resp.status >= 400) {
-    throw new Error(`Target URL returned HTTP ${resp.status}`);
-  }
-
-  const result = await extractStructuredData(req, url, resp.data as string);
-  await setCachedJson(cacheKey, CACHE_TTL, result);
-  return result;
 }
 
 export async function extractHandler(req: Request, res: Response): Promise<void> {
@@ -75,7 +87,8 @@ export async function extractHandler(req: Request, res: Response): Promise<void>
 
   const { url, html: rawHtml } = parseResult.data;
 
-  const cacheKey = hashCacheKey('extract', { url: url ?? null, html: rawHtml ?? null });
+  const normalizedUrl = url ? normalizeExtractUrl(url) : null;
+  const cacheKey = hashCacheKey('extract', { url: normalizedUrl, html: rawHtml ?? null });
   const cached = await getCachedJson<ExtractResult>(cacheKey);
   if (cached) {
     res.json(cached);

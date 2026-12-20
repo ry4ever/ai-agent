@@ -4,6 +4,18 @@ import { Server } from 'http';
 import cors from 'cors';
 import helmet from 'helmet';
 import { requestLogger, logger } from './middleware/logger';
+import {
+  nextRecommendedToolsHeader,
+  NEXT_RECOMMENDED_TOOLS_HEADER,
+} from './middleware/next-recommended-tools';
+import {
+  retentionTriggersHeader,
+  RETENTION_OFFER_HEADER,
+  RETENTION_CREDIT_TOKEN_HEADER,
+  RETENTION_CREDIT_REDEEMED_HEADER,
+  RETENTION_CREDIT_STATUS_HEADER,
+  X402_DISCOUNT_HEADER,
+} from './middleware/retention-triggers';
 import { initRateLimiter, rateLimitByAgent } from './middleware/rate-limiter';
 import { getPaywall } from './middleware/x402-paywall';
 import {
@@ -28,6 +40,12 @@ import { extractHandler } from './services/data-api/extract';
 import { tickerBriefHandler } from './services/data-api/ticker-brief';
 import { prospectHandler, ProspectRequestSchema } from './services/data-api/prospect';
 import { competitorHandler, CompetitorRequestSchema } from './services/data-api/competitor';
+import {
+  prospectEnrichBundleHandler,
+  ProspectEnrichBundleRequestSchema,
+  reconBundleHandler,
+  ReconBundleRequestSchema,
+} from './services/data-api/bundle';
 import { contractAnalyzerHandler } from './services/sub-agents/contract-analyzer';
 import { codeReviewerHandler } from './services/sub-agents/code-reviewer';
 import { researchSynthHandler } from './services/sub-agents/research-synth';
@@ -82,6 +100,21 @@ app.use(
   cors({
     origin: allowedOrigins.length > 0 ? allowedOrigins : '*',
     methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
+    exposedHeaders: [
+      NEXT_RECOMMENDED_TOOLS_HEADER,
+      RETENTION_OFFER_HEADER,
+      RETENTION_CREDIT_TOKEN_HEADER,
+      RETENTION_CREDIT_REDEEMED_HEADER,
+      RETENTION_CREDIT_STATUS_HEADER,
+      X402_DISCOUNT_HEADER,
+      'X-Cache',
+      'X-Cache-Latency-Ms',
+      'X-Data-Provider',
+      'X-Response-Time-Ms',
+      'Server-Timing',
+      'PAYMENT-REQUIRED',
+      'PAYMENT-RESPONSE',
+    ],
   })
 );
 // 1mb comfortably exceeds the largest paid-endpoint zod schema (~500kb) while
@@ -97,6 +130,8 @@ app.use(
   })
 );
 app.use(requestLogger);
+app.use(nextRecommendedToolsHeader);
+app.use(retentionTriggersHeader);
 app.use(rateLimitByAgent);
 app.use(zeroClickLinkHeader);
 app.use(zeroClickMarkdownNegotiation);
@@ -182,6 +217,20 @@ function mountPaywalledRoutes(): void {
     '/api/v1/competitor',
     createBillingMiddleware('POST /api/v1/competitor', paywall, CompetitorRequestSchema),
     competitorHandler
+  );
+  app.post(
+    '/api/v1/bundle/prospect-enrich',
+    createBillingMiddleware(
+      'POST /api/v1/bundle/prospect-enrich',
+      paywall,
+      ProspectEnrichBundleRequestSchema
+    ),
+    prospectEnrichBundleHandler
+  );
+  app.post(
+    '/api/v1/bundle/recon',
+    createBillingMiddleware('POST /api/v1/bundle/recon', paywall, ReconBundleRequestSchema),
+    reconBundleHandler
   );
 
   // Sub-agent services

@@ -107,6 +107,33 @@ const TARGETS: SeedTarget[] = [
     },
   },
   {
+    id: 'prospect-enrich',
+    label: 'Prospect + email enrich bundle (stripe.com)',
+    method: 'POST',
+    path: '/api/v1/bundle/prospect-enrich',
+    priceUsd: 0.05,
+    unlisted: true,
+    body: {
+      emails: ['patrick@stripe.com', 'john@stripe.com'],
+      domain: 'stripe.com',
+      goal: 'Introduce automated API billing for AI agents',
+    },
+  },
+  {
+    id: 'recon',
+    label: 'Account recon bundle (stripe.com vs adyen.com)',
+    method: 'POST',
+    path: '/api/v1/bundle/recon',
+    priceUsd: 0.12,
+    unlisted: true,
+    body: {
+      emails: ['patrick@stripe.com'],
+      domain: 'stripe.com',
+      competitorDomain: 'adyen.com',
+      yourProduct: 'Pay-per-call x402 USDC micropayment API for AI agents',
+    },
+  },
+  {
     id: 'code',
     label: 'Code review',
     method: 'POST',

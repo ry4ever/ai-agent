@@ -14,6 +14,15 @@ import {
 } from '../config/zeroclick';
 import { validateBody } from './validate-body';
 import { logger, paymentLogger } from './logger';
+import {
+  RETENTION_CREDIT_REDEEMED_HEADER,
+  RETENTION_CREDIT_REQUEST_HEADER,
+  RETENTION_CREDIT_STATUS_HEADER,
+  isTrialCreditEligibleRoute,
+  resolveAgentIdentifier,
+  verifyAndConsumeRetentionCredit,
+  type RetentionRequest,
+} from './retention-triggers';
 import { readCostBreakdown, type CostBreakdown } from '../utils/cost-tracker';
 import { insertTransaction, upsertDailyRevenue } from '../db/queries';
 
@@ -428,6 +437,7 @@ export function createBillingMiddleware(
   const spec = ZEROCLICK_ROUTES[routeKey];
   const zcGuard = createZeroClickGuard(spec, options);
   const bodyValidator = bodySchema ? validateBody(bodySchema) : null;
+  const trialCreditEligible = isTrialCreditEligibleRoute(routeKey);
 
   return (req: Request, res: Response, next: NextFunction): void => {
     if (isZeroClickRequest(req)) {
@@ -439,6 +449,56 @@ export function createBillingMiddleware(
         return next();
       });
       return;
+    }
+
+    // Returning-agent single-use trial credit redemption (eligible low-COGS data routes only).
+    // Validates POST body BEFORE consuming the token so malformed 400s never burn a credit.
+    const rawCredit = req.headers[RETENTION_CREDIT_REQUEST_HEADER];
+    const creditToken =
+      typeof rawCredit === 'string'
+        ? rawCredit.trim()
+        : Array.isArray(rawCredit)
+          ? rawCredit[0]?.trim() ?? ''
+          : '';
+
+    if (creditToken && !hasX402PaymentHeader(req)) {
+      if (!trialCreditEligible) {
+        res.setHeader(RETENTION_CREDIT_STATUS_HEADER, 'route_not_eligible');
+      } else {
+        const tryConsumeCredit = (): void => {
+          void verifyAndConsumeRetentionCredit(creditToken, resolveAgentIdentifier(req))
+            .then((verification) => {
+              if (verification.valid) {
+                const r = req as RetentionRequest;
+                r.retentionCreditRedeemed = true;
+                r.retentionCreditAgent = verification.agentId;
+                res.setHeader(RETENTION_CREDIT_REDEEMED_HEADER, 'true');
+                res.setHeader(RETENTION_CREDIT_STATUS_HEADER, 'redeemed');
+                logger.info('Returning-agent retention trial credit redeemed', {
+                  routeKey,
+                  agentId: verification.agentId,
+                  nonce: verification.nonce,
+                });
+                next();
+                return;
+              }
+
+              res.setHeader(RETENTION_CREDIT_STATUS_HEADER, verification.reason);
+              x402Paywall(req, res, next);
+            })
+            .catch(next);
+        };
+
+        if (bodyValidator) {
+          bodyValidator(req, res, (valErr?: unknown) => {
+            if (valErr) return next(valErr);
+            tryConsumeCredit();
+          });
+        } else {
+          tryConsumeCredit();
+        }
+        return;
+      }
     }
 
     if (bodyValidator && hasX402PaymentHeader(req)) {

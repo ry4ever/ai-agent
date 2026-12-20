@@ -836,6 +836,32 @@ export function renderAdminHubHtml(): string {
           </table>
         </div>
       </div>
+
+      <div class="card" style="margin-top:1rem">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Single-Call Drop-Off Analysis &amp; Automated Retention Triggers</div>
+            <div class="card-sub">Entry-endpoint conversion funnel for 1-call evaluators — active <code>X-Retention-Credit-Token</code> trial credits &amp; <code>X-X402-Discount</code> headers automatically target entry data APIs</div>
+          </div>
+          <div id="dropoff-summary" style="display:flex;gap:.35rem;flex-wrap:wrap"></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Entry Endpoint</th>
+                <th class="num">First-Time Agents</th>
+                <th class="num">Single-Call</th>
+                <th class="num">Converted</th>
+                <th class="num">Drop-Off %</th>
+                <th>Trial Credit</th>
+                <th>Active Retention Trigger</th>
+              </tr>
+            </thead>
+            <tbody id="dropoff-tbody"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- ── TAB 2: AI GROWTH ADVISOR ── -->
@@ -1428,6 +1454,41 @@ export function renderAdminHubHtml(): string {
       '</tr>';
     }).join('');
     bindCopyButtons($('agents-tbody'));
+    renderSingleCallDropoff(report);
+  }
+
+  function renderSingleCallDropoff(report) {
+    const dropoff = report.single_call_dropoff;
+    const summaryEl = $('dropoff-summary');
+    const tbody = $('dropoff-tbody');
+    if (!tbody) return;
+
+    if (!dropoff || !dropoff.by_entry_endpoint || dropoff.by_entry_endpoint.length === 0) {
+      if (summaryEl) summaryEl.innerHTML = '';
+      tbody.innerHTML = '<tr><td colspan="7" class="muted" style="text-align:center;padding:1.25rem">No entry-endpoint cohort data in this window.</td></tr>';
+      return;
+    }
+
+    if (summaryEl) {
+      summaryEl.innerHTML =
+        '<span class="pill pill-green">Repeat Rate: ' + esc(dropoff.repeat_rate_pct !== null ? dropoff.repeat_rate_pct + '%' : '—') + '</span>' +
+        '<span class="pill pill-amber">Single-Call: ' + dropoff.single_call_agents + ' / ' + dropoff.total_agents + '</span>' +
+        '<span class="pill pill-blue">x402 1-Call: ' + dropoff.by_rail.x402.single_call + '</span>' +
+        '<span class="pill pill-violet">ZC 1-Call: ' + dropoff.by_rail.zeroclick.single_call + '</span>';
+    }
+
+    tbody.innerHTML = dropoff.by_entry_endpoint.map((row) => {
+      const dropClass = row.dropoff_rate_pct >= 50 ? 'pill-red' : row.dropoff_rate_pct >= 25 ? 'pill-amber' : 'pill-green';
+      return '<tr>' +
+        '<td><code>' + esc(row.endpoint) + '</code></td>' +
+        '<td class="num">' + row.total_first_time_agents + '</td>' +
+        '<td class="num">' + row.single_call_agents + '</td>' +
+        '<td class="num green">' + row.converted_agents + '</td>' +
+        '<td class="num"><span class="pill ' + dropClass + '">' + row.dropoff_rate_pct + '%</span></td>' +
+        '<td>' + (row.trial_credit_enabled ? '<span class="pill pill-green">Auto ($0.008)</span>' : '<span class="pill pill-muted">Bundle Only</span>') + '</td>' +
+        '<td class="muted" style="font-size:.82rem">' + esc(row.recommended_trigger) + '</td>' +
+      '</tr>';
+    }).join('');
   }
 
   function populateTxServiceFilter(report) {

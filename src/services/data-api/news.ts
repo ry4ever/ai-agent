@@ -6,6 +6,7 @@ import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 import { fetchGoogleNewsRss } from '../../utils/news-rss';
+import { recordProviderCall } from '../../utils/provider-telemetry';
 
 const CACHE_TTL = 3600; // 1 hour
 
@@ -75,6 +76,7 @@ async function fetchAndSummarizeNews(req: Request, query: string): Promise<NewsR
   let articles: NewsAPIArticle[] = [];
 
   if (newsApiKey && newsApiKey !== 'your_news_api_key') {
+    const t0 = performance.now();
     try {
       const resp = await axios.get('https://newsapi.org/v2/everything', {
         params: {
@@ -88,14 +90,36 @@ async function fetchAndSummarizeNews(req: Request, query: string): Promise<NewsR
       });
       const data = resp.data as NewsAPIResponse;
       articles = data.articles ?? [];
+      recordProviderCall({
+        provider: 'newsapi',
+        endpoint: '/api/v1/news/summary',
+        ok: articles.length > 0,
+        latencyMs: performance.now() - t0,
+        error: articles.length > 0 ? undefined : 'empty_articles',
+      });
     } catch (err) {
+      recordProviderCall({
+        provider: 'newsapi',
+        endpoint: '/api/v1/news/summary',
+        ok: false,
+        latencyMs: performance.now() - t0,
+        error: err instanceof Error ? err.message : String(err),
+      });
       logger.warn('NewsAPI failed', { query, err });
     }
   }
 
   // Free commercial-safe fallback: Google News RSS when NewsAPI is unset or empty
   if (articles.length === 0) {
+    const rssStart = performance.now();
     const rssArticles = await fetchGoogleNewsRss(query, 10);
+    recordProviderCall({
+      provider: 'google_rss',
+      endpoint: '/api/v1/news/summary',
+      ok: rssArticles.length > 0,
+      latencyMs: performance.now() - rssStart,
+      error: rssArticles.length > 0 ? undefined : 'empty_rss',
+    });
     articles = rssArticles.map((a) => ({
       title: a.title,
       description: a.description,
