@@ -3,6 +3,7 @@ import axios from 'axios';
 import * as cheerio from 'cheerio';
 import { getOrComputeCachedJson } from '../../utils/cache';
 import { recordProviderCall } from '../../utils/provider-telemetry';
+import { normalizeSentimentResult } from '../../utils/schema-guards';
 import { logger } from '../../middleware/logger';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
@@ -24,9 +25,10 @@ export async function getSentimentData(req: Request, rawTicker: string): Promise
   const ticker = rawTicker.toUpperCase().trim();
   const cacheKey = `sentiment:${ticker}`;
 
-  return getOrComputeCachedJson<SentimentResult>(cacheKey, CACHE_TTL, () =>
-    fetchSentiment(req, ticker)
+  const raw = await getOrComputeCachedJson<SentimentResult>(cacheKey, CACHE_TTL, async () =>
+    normalizeSentimentResult(await fetchSentiment(req, ticker), ticker)
   );
+  return normalizeSentimentResult(raw, ticker);
 }
 
 export async function sentimentHandler(req: Request, res: Response): Promise<void> {

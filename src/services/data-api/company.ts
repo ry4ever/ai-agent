@@ -3,6 +3,7 @@ import axios from 'axios';
 import * as cheerio from 'cheerio';
 import { getOrComputeCachedJson } from '../../utils/cache';
 import { recordProviderCall } from '../../utils/provider-telemetry';
+import { normalizeCompanyProfile } from '../../utils/schema-guards';
 import { logger } from '../../middleware/logger';
 import { safeFetch } from '../../utils/ssrf-guard';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
@@ -29,9 +30,10 @@ export async function getCompanyData(req: Request, rawDomain: string): Promise<C
   const domain = rawDomain.toLowerCase().trim();
   const cacheKey = `company:${domain}`;
 
-  return getOrComputeCachedJson<CompanyProfile>(cacheKey, CACHE_TTL, () =>
-    fetchCompanyProfile(req, domain)
+  const raw = await getOrComputeCachedJson<CompanyProfile>(cacheKey, CACHE_TTL, async () =>
+    normalizeCompanyProfile(await fetchCompanyProfile(req, domain), domain)
   );
+  return normalizeCompanyProfile(raw, domain);
 }
 
 export async function companyHandler(req: Request, res: Response): Promise<void> {

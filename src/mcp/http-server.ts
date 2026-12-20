@@ -16,10 +16,17 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {
   CallToolRequestSchema,
+  GetPromptRequestSchema,
+  ListPromptsRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { SERVICE_DEFINITIONS } from '../config/services';
-import { MCP_TOOLS as TOOLS, getNextRecommendedTools } from './tools';
+import {
+  MCP_TOOLS as TOOLS,
+  MCP_WORKFLOW_PROMPTS,
+  getNextRecommendedTools,
+  renderWorkflowPrompt,
+} from './tools';
 
 // ---------------------------------------------------------------------------
 // Tool call handler — discovery mode (no self-HTTP calls)
@@ -103,12 +110,31 @@ export function mcpHttpHandler(): (req: Request, res: Response) => Promise<void>
 
     const server = new Server(
       { name: 'agent-services-platform', version: '1.1.0' },
-      { capabilities: { tools: {} } },
+      { capabilities: { tools: {}, prompts: {} } },
     );
 
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: TOOLS,
     }));
+
+    server.setRequestHandler(ListPromptsRequestSchema, async () => ({
+      prompts: MCP_WORKFLOW_PROMPTS.map(({ name, description, arguments: promptArgs }) => ({
+        name,
+        description,
+        arguments: promptArgs,
+      })),
+    }));
+
+    server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+      const rendered = renderWorkflowPrompt(
+        request.params.name,
+        (request.params.arguments ?? {}) as Record<string, string>
+      );
+      if (!rendered) {
+        throw new Error(`Unknown prompt: ${request.params.name}`);
+      }
+      return rendered;
+    });
 
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const { name, arguments: toolArgs } = request.params;

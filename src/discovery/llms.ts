@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { SERVICE_DEFINITIONS } from '../config/services';
+import { BAZAAR_CROSS_ENDPOINT_TEMPLATES } from '../config/x402-bazaar-config';
 
 const AGENT_BASE = process.env.AGENT_URL ?? 'https://agents.aiscale.pro';
 
@@ -67,11 +68,20 @@ ${bundles.map(line).join('\n')}
 Prefer these all-in-one dossiers over chaining multiple sub-cent endpoints — one payment settlement returns enriched data plus synthesized intelligence:
 ${composites.map(line).join('\n')}
 
-## Sub-agent services
+## Sub-agent services (high-value deep analysis)
+
+Use these dedicated AI sub-agents for deep legal, code, and multi-source synthesis workflows (all return deterministic JSON schemas with read-only MCP annotations):
 ${subAgents.map(line).join('\n')}
 
-## Atomic Data APIs
+## Atomic Data APIs (sub-cent lookups — eligible for returning-agent trial credits)
+
+Fast, deterministic JSON lookups (<50ms when cached) — ideal for screening, enrichment, or chaining into higher-tier bundles:
 ${dataApis.map(line).join('\n')}
+
+## Cross-endpoint workflow prompt templates
+
+Chain atomic lookups with composite dossiers and deep sub-agents (also published via MCP \`prompts/list\` and x402 Bazaar descriptions):
+${BAZAAR_CROSS_ENDPOINT_TEMPLATES.map((t) => `- **${t.title}** (\`${t.endpoints.join(' -> ')}\`): ${t.prompt}`).join('\n')}
 
 ## Protocol
 

@@ -16,6 +16,14 @@ import {
 } from '../src/utils/provider-telemetry';
 import { requestLogger } from '../src/middleware/logger';
 import { normalizeCodeReviewResult } from '../src/services/sub-agents/code-reviewer';
+import {
+  normalizeSentimentResult,
+  normalizeCompanyProfile,
+  normalizeEmailEnrichment,
+  normalizeNewsResult,
+  normalizeExtractResult,
+  normalizeTickerBriefResult,
+} from '../src/utils/schema-guards';
 import { normalizeExtractUrl, ExtractRequestSchema } from '../src/services/data-api/extract';
 import { createBillingMiddleware } from '../src/middleware/zeroclick-billing';
 import {
@@ -45,6 +53,25 @@ describe('MCP nextRecommendedTools metadata & annotations', () => {
 
       expect(tool.annotations?.readOnlyHint).toBe(true);
       expect(tool.annotations?.destructiveHint).toBe(false);
+      expect(tool.annotations?.idempotentHint).toBe(true);
+      expect(typeof tool.annotations?.title).toBe('string');
+      expect((tool.annotations?.title ?? '').length).toBeGreaterThan(0);
+    }
+
+    // Verify strict JSON schema constraints on latent data APIs + dormant sub-agents
+    for (const toolName of [
+      'get_sentiment',
+      'get_company_profile',
+      'enrich_email',
+      'get_news_summary',
+      'extract_structured_data',
+      'get_ticker_brief',
+      'synthesize_research',
+      'analyze_contract',
+    ]) {
+      const tool = MCP_TOOLS.find((t) => t.name === toolName);
+      expect(tool, `Missing tool ${toolName}`).toBeDefined();
+      expect((tool!.inputSchema as Record<string, unknown>).additionalProperties).toBe(false);
     }
 
     expect(getNextRecommendedTools('get_sentiment')[0].tool).toBe('get_ticker_brief');
@@ -116,6 +143,74 @@ describe('Deterministic JSON schema normalization (code reviewer)', () => {
     expect(normalized.codeSmells).toEqual([]);
     expect(normalized.suggestions).toEqual(['Escape output']);
     expect(normalized.overallScore).toBe(5);
+  });
+
+  it('normalizes all latent data API payloads deterministically and strips unexpected keys', () => {
+    const sentiment = normalizeSentimentResult(
+      { ticker: 'nvda', score: 99, label: 'INVALID', volume: -5, sources: '4.6', extra: true },
+      'NVDA'
+    );
+    expect(sentiment).toMatchObject({ ticker: 'NVDA', score: 1, label: 'bullish', volume: 0, sources: 5 });
+    expect('extra' in sentiment).toBe(false);
+
+    const company = normalizeCompanyProfile(
+      { domain: 'STRIPE.COM', techStack: ['React', 'React', 42, ' Go '], socialLinks: { x: 'https://x.com/stripe', bad: 123 }, extra: 1 },
+      'stripe.com'
+    );
+    expect(company).toMatchObject({
+      domain: 'stripe.com',
+      name: 'stripe.com',
+      industry: 'Unknown',
+      techStack: ['React', 'Go'],
+      socialLinks: { x: 'https://x.com/stripe' },
+    });
+    expect('extra' in company).toBe(false);
+
+    const enrich = normalizeEmailEnrichment(
+      { email: 'Jane@Stripe.com', firstName: 'Jane', lastName: 'Doe', confidence: 250, extra: 'x' },
+      'jane@stripe.com'
+    );
+    expect(enrich).toMatchObject({
+      email: 'jane@stripe.com',
+      fullName: 'Jane Doe',
+      confidence: 100,
+    });
+    expect('extra' in enrich).toBe(false);
+
+    const news = normalizeNewsResult(
+      { query: 'AI', summaries: [{ title: 'Headline', summary: 'Body', relevance: 5 }, null, {}], totalResults: 0 },
+      'AI'
+    );
+    expect(news.summaries).toHaveLength(1);
+    expect(news.summaries[0].relevance).toBe(1);
+    expect(news.totalResults).toBe(1);
+
+    const extracted = normalizeExtractResult(
+      {
+        url: 'https://example.com',
+        entities: [{ name: 'Revenue', type: 'number', value: 100 }, 'bad'],
+        facts: ['Fact A', 'Fact A', null],
+        tables: [[{ col: 123 }], 'not-a-table'],
+        wordCount: -10,
+      },
+      'https://example.com'
+    );
+    expect(extracted.entities).toEqual([{ name: 'Revenue', type: 'number', value: '100' }]);
+    expect(extracted.facts).toEqual(['Fact A']);
+    expect(extracted.tables).toEqual([[{ col: '123' }]]);
+    expect(extracted.wordCount).toBe(0);
+
+    const brief = normalizeTickerBriefResult(
+      { ticker: 'aapl', signal: 'bad', sentiment: { score: -0.8 }, catalysts: ['C1', 99], risks: 'bad' },
+      'AAPL'
+    );
+    expect(brief).toMatchObject({
+      ticker: 'AAPL',
+      signal: 'bearish',
+      sentiment: { score: -0.8, label: 'bearish', volume: 0, sources: 0 },
+      catalysts: ['C1'],
+      risks: [],
+    });
   });
 });
 

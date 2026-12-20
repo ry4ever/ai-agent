@@ -7,6 +7,7 @@ import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 import { getNextRecommendedTools } from '../../mcp/tools';
+import { normalizeTickerBriefResult } from '../../utils/schema-guards';
 
 const CACHE_TTL = 300; // 5 minutes
 
@@ -38,7 +39,7 @@ export async function tickerBriefHandler(req: Request, res: Response): Promise<v
   const cached = await getCachedJson<TickerBriefResult>(cacheKey);
   if (cached) {
     res.json({
-      ...cached,
+      ...normalizeTickerBriefResult(cached, ticker),
       nextRecommendedTools: getNextRecommendedTools('get_ticker_brief'),
     });
     return;
@@ -50,7 +51,10 @@ export async function tickerBriefHandler(req: Request, res: Response): Promise<v
       getNewsSummaryData(req, `${ticker} stock`),
     ]);
 
-    const brief = await buildTickerBrief(req, ticker, sentiment, news.summaries);
+    const brief = normalizeTickerBriefResult(
+      await buildTickerBrief(req, ticker, sentiment, news.summaries),
+      ticker
+    );
     await setCachedJson(cacheKey, CACHE_TTL, brief);
     res.json({
       ...brief,

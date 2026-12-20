@@ -7,6 +7,7 @@ import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 import { fetchGoogleNewsRss } from '../../utils/news-rss';
 import { recordProviderCall } from '../../utils/provider-telemetry';
+import { normalizeNewsResult } from '../../utils/schema-guards';
 
 const CACHE_TTL = 3600; // 1 hour
 
@@ -32,10 +33,10 @@ export async function getNewsSummaryData(req: Request, rawQuery: string): Promis
 
   const cached = await getCachedJson<NewsResult>(cacheKey);
   if (cached) {
-    return cached;
+    return normalizeNewsResult(cached, query);
   }
 
-  const result = await fetchAndSummarizeNews(req, query);
+  const result = normalizeNewsResult(await fetchAndSummarizeNews(req, query), query);
   await setCachedJson(cacheKey, CACHE_TTL, result);
 
   return result;

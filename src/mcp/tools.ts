@@ -23,7 +23,117 @@
  * Tool names, `required` fields, and parameter shapes are stable — any rename
  * is a breaking change for existing clients.
  */
-import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import type { Tool, Prompt } from '@modelcontextprotocol/sdk/types.js';
+
+export interface WorkflowPromptTemplate extends Prompt {
+  description: string;
+  endpoints: string[];
+  buildMessage: (args: Record<string, string>) => string;
+}
+
+export const MCP_WORKFLOW_PROMPTS: WorkflowPromptTemplate[] = [
+  {
+    name: 'market_sentiment_to_ticker_brief',
+    description:
+      'Chain real-time sentiment (/api/v1/sentiment), company enrichment (/api/v1/company), composite ticker brief (/api/v1/ticker-brief), and deep research (/api/v1/research) into a complete equity/crypto diligence report.',
+    endpoints: [
+      'GET /api/v1/sentiment/:ticker',
+      'GET /api/v1/ticker-brief/:ticker',
+      'GET /api/v1/company/:domain',
+      'POST /api/v1/research',
+    ],
+    arguments: [
+      { name: 'ticker', description: 'Stock or crypto ticker symbol (e.g. NVDA, AAPL, TSLA)', required: true },
+      { name: 'domain', description: 'Optional issuer website domain for firmographic enrichment (e.g. nvidia.com)', required: false },
+    ],
+    buildMessage: (args) => {
+      const ticker = (args.ticker || 'NVDA').toUpperCase();
+      const domain = args.domain?.trim();
+      return [
+        `Build a complete investment & market intelligence briefing for ${ticker} by chaining AiScale endpoints:`,
+        `1. Call get_ticker_brief({ ticker: "${ticker}" }) (or get_sentiment({ ticker: "${ticker}" }) first for bare numeric screening) to capture live sentiment, news headlines, catalysts, and risks.`,
+        domain
+          ? `2. Call get_company_profile({ domain: "${domain}" }) to enrich company fundamentals, tech stack, and social channels.`
+          : `2. Identify the company domain from the headlines and call get_company_profile to enrich firmographics and tech stack.`,
+        `3. Call synthesize_research({ question: "What are the primary 12-month growth catalysts and downside risks for ${ticker}?", depth: "standard" }) for a cited multi-source thesis.`,
+        `Synthesize all outputs into an executive memo with signal, catalysts, risks, and source citations.`,
+      ].join('\n');
+    },
+  },
+  {
+    name: 'company_enrichment_to_prospect_pipeline',
+    description:
+      'Chain company profile enrichment (/api/v1/company), email enrichment (/api/v1/enrich/email), and the discounted Prospect + Email Enrichment Bundle (/api/v1/bundle/prospect-enrich) for B2B outbound qualification.',
+    endpoints: [
+      'GET /api/v1/company/:domain',
+      'GET /api/v1/enrich/email/:email',
+      'POST /api/v1/bundle/prospect-enrich',
+      'POST /api/v1/bundle/recon',
+    ],
+    arguments: [
+      { name: 'domain', description: 'Target company domain (e.g. stripe.com)', required: true },
+      { name: 'email', description: 'Optional stakeholder email (e.g. jane@stripe.com)', required: false },
+      { name: 'goal', description: 'Optional outreach goal or pitch angle', required: false },
+    ],
+    buildMessage: (args) => {
+      const domain = (args.domain || 'stripe.com').toLowerCase();
+      const email = args.email?.trim() || `hello@${domain}`;
+      const goal = args.goal?.trim() || 'Introduce pay-per-call AI agent infrastructure';
+      return [
+        `Qualify ${domain} for B2B outreach using AiScale:`,
+        `1. Run run_prospect_enrich_bundle({ emails: ["${email}"], domain: "${domain}", goal: "${goal}" }) ($0.05 discounted bundle — combines /api/v1/enrich/email + /api/v1/prospect, saving up to 38%).`,
+        `2. If competitive positioning is needed, escalate to run_account_recon_bundle({ email: "${email}", domain: "${domain}", yourProduct: "${goal}" }) ($0.12).`,
+        `Return the enriched contact profile, company tech stack, top personalization hooks, and ready-to-send cold email opener.`,
+      ].join('\n');
+    },
+  },
+  {
+    name: 'contract_audit_and_counterparty_diligence',
+    description:
+      'Chain clause-level legal risk analysis (/api/v1/analyze/contract) with counterparty company enrichment (/api/v1/company) and regulatory research (/api/v1/research) before signing.',
+    endpoints: [
+      'POST /api/v1/analyze/contract',
+      'GET /api/v1/company/:domain',
+      'POST /api/v1/research',
+    ],
+    arguments: [
+      { name: 'contractUrl', description: 'Public URL to PDF/text agreement (or paste contract text)', required: true },
+      { name: 'counterpartyDomain', description: 'Counterparty website domain (e.g. vendor.com)', required: false },
+    ],
+    buildMessage: (args) => {
+      const contractUrl = args.contractUrl || 'https://example.com/msa.pdf';
+      const counterparty = args.counterpartyDomain?.trim();
+      return [
+        `Perform pre-signature legal & counterparty due diligence:`,
+        `1. Call analyze_contract({ url: "${contractUrl}" }) ($0.10) to extract key terms, severity-ranked clause risks, red flags, and overallRiskScore.`,
+        counterparty
+          ? `2. Call get_company_profile({ domain: "${counterparty}" }) ($0.005) to verify counterparty firmographics and footprint.`
+          : `2. Extract the counterparty name/domain from keyTerms and call get_company_profile to verify their footprint.`,
+        `3. For any high/critical clause risk, call synthesize_research({ question: "What are market-standard liability and auto-renewal caps for B2B SaaS agreements?", depth: "quick" }) to prepare redline language.`,
+      ].join('\n');
+    },
+  },
+];
+
+export function renderWorkflowPrompt(
+  name: string,
+  args: Record<string, string> = {}
+): { description: string; messages: Array<{ role: 'user'; content: { type: 'text'; text: string } }> } | null {
+  const tpl = MCP_WORKFLOW_PROMPTS.find((p) => p.name === name);
+  if (!tpl) return null;
+  return {
+    description: tpl.description,
+    messages: [
+      {
+        role: 'user',
+        content: {
+          type: 'text',
+          text: tpl.buildMessage(args),
+        },
+      },
+    ],
+  };
+}
 
 export interface NextRecommendedTool {
   tool: string;
@@ -371,14 +481,18 @@ export const MCP_TOOLS: Tool[] = [
     description:
       'RECOMMENDED one-shot market intelligence brief for a stock, ETF, or crypto ticker: combines real-time sentiment scoring, top summarized news headlines, key bullish catalysts, risks, and a concise executive summary in a single call. ' +
       'Prefer this over chaining separate get_sentiment + get_news_summary calls whenever the user asks for a stock/ticker update, pre-trade briefing, or "give me the latest on NVDA/AAPL/TSLA". ' +
-      'Costs ~$0.02 USDC per call (paid automatically if MCP_PRIVATE_KEY is set).',
+      'Deterministic JSON schema (ticker, signal, sentiment, executiveSummary, catalysts, risks, headlines). Costs $0.02 USDC per call.',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Composite Ticker Market Brief' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.get_ticker_brief },
     inputSchema: {
       type: 'object' as const,
+      additionalProperties: false,
       properties: {
         ticker: {
           type: 'string',
+          minLength: 1,
+          maxLength: 10,
+          examples: ['NVDA', 'AAPL', 'TSLA', 'BTC'],
           description: 'Stock, crypto, or ETF ticker (case-insensitive). Examples: "NVDA", "AAPL", "TSLA", "BTC".',
         },
       },
@@ -451,19 +565,26 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'synthesize_research',
     description:
-      'Cited multi-source research report for any open-ended question: gathers live web/news sources, cross-references claims, and returns an executive summary, 5–8 key findings, structured thematic sections, source citations with relevance scores, and a 0–1 confidence score. ' +
-      'Choose depth: "quick" (fast executive brief, ~5–10s), "standard" (full multi-section report, default), or "deep" (10+ sources with nuanced trade-offs and caveats). ' +
-      'Call for market sizing, technology comparisons, regulatory briefings, investment/vendor due diligence, or any "research X / compare Y vs Z / what is the current state of W" request. ' +
-      'Costs ~$0.15 USDC per report.',
+      'DEEP RESEARCH SUB-AGENT — Cited multi-source research brief for any open-ended question: gathers live web and news sources, cross-references claims, and returns a deterministic JSON report with executive summary, 5-8 keyFindings, thematic sections, scored citations, and 0-1 confidence. ' +
+      'Choose depth: "quick" (fast 5-source brief), "standard" (balanced multi-section report, default), or "deep" (10+ sources with trade-offs and caveats). ' +
+      'Call whenever the user asks to "research X", "compare Y vs Z", "size the market for W", "investigate regulatory/industry trends", or needs cited due diligence after get_ticker_brief or analyze_contract. ' +
+      'Costs $0.15 USDC per report (cached 1h for fast repeat reads).',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Multi-Source Research Synthesizer' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.synthesize_research },
     inputSchema: {
       type: 'object' as const,
+      additionalProperties: false,
       properties: {
         question: {
           type: 'string',
+          minLength: 10,
+          maxLength: 500,
+          examples: [
+            'What is the current enterprise adoption of x402 micropayments on Base?',
+            'Compare SOC 2 vs ISO 27001 compliance timelines for B2B SaaS startups',
+          ],
           description:
-            'Natural-language research question (10–500 chars). Examples: "What is the current enterprise adoption of x402 micropayments on Base?", "Compare SOC 2 vs ISO 27001 compliance timelines for B2B SaaS startups".',
+            'Natural-language research question (10-500 chars). Examples: "What is the current enterprise adoption of x402 micropayments on Base?", "Compare SOC 2 vs ISO 27001 compliance timelines for B2B SaaS startups".',
         },
         depth: {
           type: 'string',
@@ -479,26 +600,34 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'analyze_contract',
     description:
-      'Clause-level legal risk audit for any contract (NDA, MSA, SaaS agreement, DPA, SOW, employment offer, lease, vendor terms) from a public PDF/text URL or raw text. ' +
-      'Returns a plain-English summary, extracted key terms (parties, renewal, liability cap, IP, termination), severity-ranked risks (low/medium/high/critical) quoting exact clauses, red flags, and an overallRiskScore (1–10). ' +
-      'Call before signing an agreement, reviewing a counterparty redline, auditing vendor terms, or when the user asks "is this NDA/contract safe?", "check this MSA for traps", or "summarize key terms in this PDF". ' +
-      'Costs ~$0.10 USDC per analysis.',
+      'LEGAL RISK SUB-AGENT — Clause-level legal audit for any contract (NDA, MSA, SaaS agreement, DPA, SOW, employment offer, lease, vendor terms) from a public PDF/text URL or raw text. ' +
+      'Returns deterministic JSON: plain-English summary, extracted keyTerms (parties, renewal, liability cap, IP, termination), severity-ranked risks (low/medium/high/critical) quoting exact clauses, redFlags, and overallRiskScore (1-10). ' +
+      'Call before signing any agreement, reviewing a counterparty redline, auditing vendor/API terms, or whenever the user asks "is this NDA/contract safe?", "check this MSA for traps", or "summarize key terms in this PDF". ' +
+      'Costs $0.10 USDC per analysis (cached 24h).',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Contract Risk Analyzer' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.analyze_contract },
     inputSchema: {
       type: 'object' as const,
+      additionalProperties: false,
       properties: {
         url: {
           type: 'string',
+          format: 'uri',
+          examples: ['https://example.com/msa-2026.pdf'],
           description: 'Public URL to a PDF or plain-text contract (e.g. "https://example.com/msa-2026.pdf"). Provide either `url` or `text`.',
         },
         text: {
           type: 'string',
+          minLength: 20,
+          maxLength: 200000,
+          examples: ['MUTUAL NDA: Agreement auto-renews annually unless cancelled 90 days prior; liability is uncapped.'],
           description:
             'Raw contract text (up to 200,000 chars). Example: "MUTUAL NDA: Either party may terminate on 30 days notice; liability is uncapped...". Provide either `text` or `url`.',
         },
         filename: {
           type: 'string',
+          maxLength: 200,
+          examples: ['vendor-msa-2026.pdf', 'mutual-nda.txt'],
           description: 'Original filename for context (e.g. "vendor-msa-2026.pdf", "mutual-nda.txt"). Optional.',
         },
       },
@@ -540,17 +669,21 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'get_sentiment',
     description:
-      'Raw market sentiment score for a stock, crypto, or ETF ticker, aggregated from recent news articles and social-media mentions. ' +
-      'Returns a signed score from -1 (bearish) to +1 (bullish), a human-readable label, mention volume, and source count. ' +
-      'Use only when you need the bare numeric score; for sentiment + news + catalysts + risks + executive briefing in one call, prefer `get_ticker_brief`. ' +
-      'Costs ~$0.002 USDC per call (paid automatically if MCP_PRIVATE_KEY is set).',
+      'Fast, sub-cent market sentiment score for a stock, crypto, or ETF ticker aggregated from live news and social mentions. ' +
+      'Returns deterministic JSON: score (-1 bearish to +1 bullish), label (bearish|neutral|bullish), volume, sources, and cachedAt. ' +
+      'Call for lightweight watchlist screening, trading-bot triggers, or numeric sentiment checks; chain into get_ticker_brief ($0.02) for catalysts & risks or synthesize_research ($0.15) for deep fundamental thesis. ' +
+      'Costs $0.002 USDC per call (sub-50ms when cached; eligible for returning-agent trial credit).',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Ticker Sentiment Score' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.get_sentiment },
     inputSchema: {
       type: 'object' as const,
+      additionalProperties: false,
       properties: {
         ticker: {
           type: 'string',
+          minLength: 1,
+          maxLength: 10,
+          examples: ['AAPL', 'NVDA', 'TSLA', 'BTC', 'SPY'],
           description:
             'Stock, crypto, or ETF ticker (case-insensitive). Examples: "AAPL", "TSLA", "NVDA", "BTC", "ETH", "SPY", "QQQ".',
         },
@@ -561,16 +694,20 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'get_company_profile',
     description:
-      'Basic company profile from a website domain: legal name, industry, headcount, founding year, HQ location, social links, and detected tech stack. ' +
-      'Use for lightweight firmographic lookup; for B2B outreach dossiers prefer `build_prospect_dossier`, or for SWOT/pricing battlecards prefer `build_competitor_dossier`. ' +
-      'Costs ~$0.005 USDC per call.',
+      'Structured company profile from any website domain: legal name, description, industry, headcount, founding year, HQ location, socialLinks, and detected techStack. ' +
+      'Call for firmographic lookup, CRM enrichment, or issuer research; chain into run_prospect_enrich_bundle ($0.05, save up to 38%) for multi-contact B2B outreach or run_account_recon_bundle ($0.12) for full competitor SWOT battlecards. ' +
+      'Costs $0.005 USDC per call (eligible for returning-agent trial credit).',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Company Profile Lookup' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.get_company_profile },
     inputSchema: {
       type: 'object' as const,
+      additionalProperties: false,
       properties: {
         domain: {
           type: 'string',
+          minLength: 3,
+          maxLength: 100,
+          examples: ['stripe.com', 'openai.com', 'anthropic.com'],
           description:
             'Company website domain, no scheme and no www. Examples: "stripe.com", "openai.com", "anthropic.com".',
         },
@@ -581,16 +718,19 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'enrich_email',
     description:
-      'Person lookup from an email address: full name, employer, job title, LinkedIn URL, and a confidence score. ' +
-      'Use for bare contact lookup; for full lead + company + recent news + outreach opener in one call, prefer `build_prospect_dossier`. ' +
-      'Costs ~$0.008 USDC per call.',
+      'Contact enrichment from any email address: returns deterministic JSON with firstName, lastName, fullName, company, role/title, linkedinUrl, and confidence (0-100). ' +
+      'Call to identify an inbound signup, verify a sender role, or enrich a single CRM contact; for 2-5 contacts + company intel + outreach opener prefer run_prospect_enrich_bundle ($0.05, save up to 38%). ' +
+      'Costs $0.008 USDC per call (cached 7d; eligible for returning-agent trial credit).',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Email Contact Enrichment' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.enrich_email },
     inputSchema: {
       type: 'object' as const,
+      additionalProperties: false,
       properties: {
         email: {
           type: 'string',
+          format: 'email',
+          examples: ['patrick@stripe.com', 'sam@openai.com'],
           description: 'Valid email address, lowercased. Examples: "patrick@stripe.com", "sam@openai.com".',
         },
       },
@@ -600,17 +740,21 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'get_news_summary',
     description:
-      'Recent-news digest for any topic, keyword, or company. ' +
-      'Returns titled items with source, URL, relevance score, and a 1–2 sentence takeaway. ' +
-      'For stock/crypto briefings prefer `get_ticker_brief`, and for competitive intel prefer `build_competitor_dossier`. ' +
-      'Costs ~$0.003 USDC per call.',
+      'Recent-news digest for any topic, keyword, ticker, or company. ' +
+      'Returns deterministic JSON with query, summaries (title, summary, source, url, publishedAt, relevance 0-1), totalResults, and generatedAt. ' +
+      'For stock/crypto briefings chain into get_ticker_brief ($0.02); for deep cited reports chain into synthesize_research ($0.15). ' +
+      'Costs $0.003 USDC per call (eligible for returning-agent trial credit).',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'News Topic Summary' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.get_news_summary },
     inputSchema: {
       type: 'object' as const,
+      additionalProperties: false,
       properties: {
         query: {
           type: 'string',
+          minLength: 2,
+          maxLength: 200,
+          examples: ['AI agents', 'Base L2', 'OpenAI governance'],
           description:
             'Topic, company, person, event, or keyword to search for. Examples: "AI agents", "Base L2", "OpenAI governance", "SEC crypto enforcement".',
         },
@@ -621,21 +765,25 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'extract_structured_data',
     description:
-      'Scrape and extract structured JSON from any web page (or raw HTML): named entities, key facts, tables, and metadata. ' +
-      'Call when the user shares a URL and expects data back as rows or objects, when ingesting a webpage without writing a custom scraper, or to pull structured facts from a documentation page before answering. ' +
-      'Costs ~$0.004 USDC per call.',
+      'Scrape and extract deterministic JSON from any public web page (or raw HTML): title, typed entities (name, type, value), factual bullets, parsed HTML tables, and wordCount. ' +
+      'Call when the user shares a URL and expects structured rows/objects, when pulling pricing/docs without writing a scraper, or before build_competitor_dossier ($0.10). ' +
+      'Costs $0.004 USDC per call (eligible for returning-agent trial credit).',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Structured Web Data Extractor' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.extract_structured_data },
     inputSchema: {
       type: 'object' as const,
+      additionalProperties: false,
       properties: {
         url: {
           type: 'string',
+          format: 'uri',
+          examples: ['https://example.com/pricing'],
           description:
             'Fully-qualified URL to fetch. Must be publicly accessible (private IPs are blocked for security). Example: "https://example.com/pricing".',
         },
         html: {
           type: 'string',
+          maxLength: 500000,
           description:
             'Raw HTML string to parse instead of fetching a URL. Use when you already have the HTML (e.g. from a browser automation step).',
         },

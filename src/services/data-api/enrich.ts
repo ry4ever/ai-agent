@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import axios from 'axios';
 import { getCachedJson, setCachedJson } from '../../utils/cache';
 import { recordProviderCall } from '../../utils/provider-telemetry';
+import { normalizeEmailEnrichment } from '../../utils/schema-guards';
 import { logger } from '../../middleware/logger';
 import { PRICING, microToUSD } from '../../config/pricing';
 
@@ -25,10 +26,10 @@ export async function getEmailEnrichmentData(rawEmail: string): Promise<EmailEnr
 
   const cached = await getCachedJson<EmailEnrichment>(cacheKey);
   if (cached) {
-    return cached;
+    return normalizeEmailEnrichment(cached, email);
   }
 
-  const result = await enrichEmail(email);
+  const result = normalizeEmailEnrichment(await enrichEmail(email), email);
   await setCachedJson(cacheKey, CACHE_TTL, result);
 
   return result;

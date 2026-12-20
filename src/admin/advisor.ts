@@ -73,13 +73,13 @@ const ALREADY_SHIPPED_CAPABILITIES = [
   'Bundled workflow tools (run_account_recon_bundle, run_prospect_enrich_bundle) and composite tools (get_ticker_brief, build_prospect_dossier, build_competitor_dossier) featured at top of MCP_TOOLS and /llms.txt',
   'X-Next-Recommended-Tools HTTP response header stamped on all 2xx /api/v1/* responses (and documented in OpenAPI) to guide agents into higher-tier bundles and composites',
   'Upsell suggestedNext hints live on GET /api/v1/sentiment/:ticker, GET /api/v1/company/:domain, and GET /api/v1/enrich/email/:email',
-  'MCP _meta.nextRecommendedTools workflow chains, read-only annotations, L1 + Redis caching, and deterministic JSON schema guards live',
+  'MCP _meta.nextRecommendedTools workflow chains, read-only annotations, MCP prompts/list cross-endpoint workflow templates, strict JSON schemas (additionalProperties: false + examples), and deterministic JSON schema guards across all latent data APIs and sub-agents live',
   'Admin Hub weekly wallet churn classification (active / at_risk / churned / single_call) and entry-endpoint single-call drop-off cohort analysis live',
   'Automated single-call retention triggers, redemption monitoring, and A/B discount experiment live (single_call_exit_v1: Variant A $0.008/7d vs Variant B $0.02/3d; X-Retention-Credit-Token, X-Retention-Offer, X-Retention-Experiment, X-X402-Discount; live Admin Hub & /health telemetry)',
   'Single-call /api/v1/company steering live: X-Next-Recommended-Tools #1 and company response recommendedBundle aggressively point directly to POST /api/v1/bundle/prospect-enrich ($0.05, up to 38% off) with domain-personalized messaging',
   'Sub-50ms L1+Redis caching optimizations live: 2,000-entry L1 LRU, 40ms Redis L2 read timeout, auto-pipelining, non-blocking L2 writes, singleflight coalescing, and X-Cache / Server-Timing telemetry',
   'External data provider integrations already implemented in code (Alpha Vantage in /api/v1/sentiment & /api/v1/ticker-brief, NewsAPI in /api/v1/news/summary & /api/v1/research, Hunter.io in /api/v1/enrich/email, Clearbit in /api/v1/company) with commercial-safe fallbacks (Finviz, Yahoo Finance RSS, Google News RSS, web scrape + Gemini) and live provider latency/error telemetry (X-Data-Provider, /health, npm run benchmark:providers); Note: Clearbit free API is sunset and NewsAPI free tier is non-commercial — do NOT propose building external fallback code integrations',
-  'x402 Bazaar output schemas aligned with handlers, sharpened MCP tool examples, and landing/README use-case templates live',
+  'x402 Bazaar output schemas aligned with all data API, sub-agent, and bundle handlers, cross-endpoint Bazaar prompt templates (chaining sentiment, company enrichment, ticker briefs, research, and contract audits), and /llms.txt workflow recipes live',
 ];
 
 function buildAdvisorPrompt(

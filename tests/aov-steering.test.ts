@@ -2,11 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import http from 'http';
 import express from 'express';
 import type { Request, Response } from 'express';
-import { MCP_TOOLS } from '../src/mcp/tools';
+import { MCP_TOOLS, MCP_WORKFLOW_PROMPTS, renderWorkflowPrompt } from '../src/mcp/tools';
 import { buildLlmsTxt } from '../src/discovery/llms';
 import { landingHandler } from '../src/discovery/landing';
 import { openapiHandler } from '../src/discovery/openapi';
-import { routeConfigs } from '../src/config/x402-bazaar-config';
+import { routeConfigs, BAZAAR_CROSS_ENDPOINT_TEMPLATES } from '../src/config/x402-bazaar-config';
 import { sentimentHandler } from '../src/services/data-api/sentiment';
 import { companyHandler } from '../src/services/data-api/company';
 import { enrichHandler } from '../src/services/data-api/enrich';
@@ -105,6 +105,43 @@ describe('High-AOV composite discovery steering', () => {
     expect(Object.keys(getExample('POST /api/v1/bundle/recon') ?? {})).toEqual(
       expect.arrayContaining(['targetDomain', 'competitorDomain', 'contacts', 'prospect', 'competitor', 'reconSummary', 'bundlePricing', 'generatedAt'])
     );
+    expect(Object.keys(getExample('GET /api/v1/sentiment/:ticker') ?? {})).toEqual(
+      expect.arrayContaining(['ticker', 'score', 'label', 'volume', 'sources', 'cachedAt'])
+    );
+    expect(Object.keys(getExample('GET /api/v1/company/:domain') ?? {})).toEqual(
+      expect.arrayContaining(['domain', 'name', 'description', 'industry', 'employeeCount', 'founded', 'location', 'socialLinks', 'techStack', 'cachedAt'])
+    );
+    expect(Object.keys(getExample('GET /api/v1/enrich/email/:email') ?? {})).toEqual(
+      expect.arrayContaining(['email', 'firstName', 'lastName', 'fullName', 'company', 'role', 'linkedinUrl', 'confidence', 'cachedAt'])
+    );
+    expect(Object.keys(getExample('GET /api/v1/news/summary') ?? {})).toEqual(
+      expect.arrayContaining(['query', 'summaries', 'totalResults', 'generatedAt'])
+    );
+  });
+
+  it('publishes cross-endpoint prompt templates in Bazaar descriptions, MCP prompts, and /llms.txt', () => {
+    expect(BAZAAR_CROSS_ENDPOINT_TEMPLATES.length).toBeGreaterThanOrEqual(3);
+    expect(routeConfigs['GET /api/v1/sentiment/:ticker'].description).toContain('/api/v1/company/');
+    expect(routeConfigs['GET /api/v1/sentiment/:ticker'].description).toContain('/api/v1/ticker-brief/');
+    expect(routeConfigs['GET /api/v1/company/:domain'].description).toContain('/api/v1/sentiment/');
+    expect(routeConfigs['GET /api/v1/company/:domain'].description).toContain('/api/v1/ticker-brief/');
+    expect(routeConfigs['POST /api/v1/analyze/contract'].description).toContain('/api/v1/research');
+    expect(routeConfigs['POST /api/v1/research'].description).toContain('/api/v1/ticker-brief/');
+
+    expect(MCP_WORKFLOW_PROMPTS.length).toBeGreaterThanOrEqual(3);
+    const rendered = renderWorkflowPrompt('market_sentiment_to_ticker_brief', {
+      ticker: 'NVDA',
+      domain: 'nvidia.com',
+    });
+    expect(rendered?.messages[0].content.text).toContain('get_ticker_brief');
+    expect(rendered?.messages[0].content.text).toContain('get_company_profile');
+    expect(rendered?.messages[0].content.text).toContain('synthesize_research');
+
+    const txt = buildLlmsTxt();
+    expect(txt).toContain('## Cross-endpoint workflow prompt templates');
+    expect(txt).toContain('/api/v1/analyze/contract');
+    expect(txt).toContain('/api/v1/research');
+    expect(txt).toContain('/api/v1/enrich/email');
   });
 
   it('documents X-Next-Recommended-Tools response header and bundle paths in /openapi.json', () => {

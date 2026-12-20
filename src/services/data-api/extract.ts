@@ -8,6 +8,7 @@ import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 import { getCachedJson, getOrComputeCachedJson, hashCacheKey, setCachedJson } from '../../utils/cache';
+import { normalizeExtractResult } from '../../utils/schema-guards';
 
 const CACHE_TTL = 3600; // 1 hour
 
@@ -58,7 +59,7 @@ export interface ExtractResult {
 export async function extractUrlData(req: Request, url: string): Promise<ExtractResult> {
   const normalizedUrl = normalizeExtractUrl(url);
   const cacheKey = hashCacheKey('extract', { url: normalizedUrl, html: null });
-  return getOrComputeCachedJson(cacheKey, CACHE_TTL, async () => {
+  const raw = await getOrComputeCachedJson(cacheKey, CACHE_TTL, async () => {
     const resp = await safeFetch(url, {
       timeout: 15000,
       maxRedirects: 5,
@@ -74,8 +75,9 @@ export async function extractUrlData(req: Request, url: string): Promise<Extract
       throw new Error(`Target URL returned HTTP ${resp.status}`);
     }
 
-    return extractStructuredData(req, url, resp.data as string);
+    return normalizeExtractResult(await extractStructuredData(req, url, resp.data as string), url);
   });
+  return normalizeExtractResult(raw, url);
 }
 
 export async function extractHandler(req: Request, res: Response): Promise<void> {
@@ -91,7 +93,7 @@ export async function extractHandler(req: Request, res: Response): Promise<void>
   const cacheKey = hashCacheKey('extract', { url: normalizedUrl, html: rawHtml ?? null });
   const cached = await getCachedJson<ExtractResult>(cacheKey);
   if (cached) {
-    res.json(cached);
+    res.json(normalizeExtractResult(cached, url ?? 'inline'));
     return;
   }
 
@@ -142,7 +144,10 @@ export async function extractHandler(req: Request, res: Response): Promise<void>
       resolvedUrl = url;
     }
 
-    const result = await extractStructuredData(req, resolvedUrl, html);
+    const result = normalizeExtractResult(
+      await extractStructuredData(req, resolvedUrl, html),
+      resolvedUrl
+    );
     await setCachedJson(cacheKey, CACHE_TTL, result);
     res.json(result);
   } catch (err) {

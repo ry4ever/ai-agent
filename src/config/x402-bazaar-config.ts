@@ -65,6 +65,53 @@ function buildRouteConfig(config: DiscoveryRouteConfig): RouteConfig {
 }
 
 // ============================================================
+// CROSS-ENDPOINT PROMPT TEMPLATES (x402 Bazaar + Discovery)
+// ============================================================
+export interface BazaarPromptTemplate {
+  id: string;
+  title: string;
+  endpoints: string[];
+  prompt: string;
+}
+
+export const BAZAAR_CROSS_ENDPOINT_TEMPLATES: BazaarPromptTemplate[] = [
+  {
+    id: 'sentiment_company_ticker_brief',
+    title: 'Market Sentiment + Company Enrichment + Ticker Brief Chain',
+    endpoints: [
+      'GET /api/v1/sentiment/:ticker',
+      'GET /api/v1/company/:domain',
+      'GET /api/v1/ticker-brief/:ticker',
+      'POST /api/v1/research',
+    ],
+    prompt:
+      'Screen ticker sentiment via GET /api/v1/sentiment/NVDA ($0.002), enrich issuer firmographics via GET /api/v1/company/nvidia.com ($0.005), synthesize catalysts & risks via GET /api/v1/ticker-brief/NVDA ($0.02), and optionally escalate to POST /api/v1/research ($0.15) for a cited thesis.',
+  },
+  {
+    id: 'company_email_prospect_bundle',
+    title: 'Company Profile + Email Enrichment + Prospect Bundle Chain',
+    endpoints: [
+      'GET /api/v1/company/:domain',
+      'GET /api/v1/enrich/email/:email',
+      'POST /api/v1/bundle/prospect-enrich',
+    ],
+    prompt:
+      'Look up account tech stack via GET /api/v1/company/stripe.com ($0.005) and contact role via GET /api/v1/enrich/email/patrick@stripe.com ($0.008), or execute up to 5 emails + full B2B prospect dossier in one discounted call via POST /api/v1/bundle/prospect-enrich ($0.05).',
+  },
+  {
+    id: 'contract_audit_research_diligence',
+    title: 'Pre-Sign Contract Audit + Counterparty & Regulatory Research Chain',
+    endpoints: [
+      'POST /api/v1/analyze/contract',
+      'GET /api/v1/company/:domain',
+      'POST /api/v1/research',
+    ],
+    prompt:
+      'Audit clause-level liability & renewal traps via POST /api/v1/analyze/contract ($0.10), verify counterparty footprint via GET /api/v1/company/:domain ($0.005), and research market-standard redlines via POST /api/v1/research ($0.15).',
+  },
+];
+
+// ============================================================
 // ROUTE DEFINITIONS — AiScale Agent Services
 // ============================================================
 export const routeConfigs: Record<string, RouteConfig> = {
@@ -72,7 +119,8 @@ export const routeConfigs: Record<string, RouteConfig> = {
   'GET /api/v1/sentiment/:ticker': buildRouteConfig({
     pricingKey: 'SENTIMENT',
     description:
-      'AiScale Sentiment: Real-time sentiment analysis for a stock ticker. Returns score (-1 to 1), mention volume, source breakdown, and trend direction.',
+      'AiScale Sentiment: Real-time sentiment analysis for a stock/crypto ticker (-1 bearish to +1 bullish, label, volume, sources). ' +
+      'Workflow prompt template: "Screen NVDA via GET /api/v1/sentiment/NVDA, enrich issuer via GET /api/v1/company/nvidia.com, then build a full brief with GET /api/v1/ticker-brief/NVDA."',
     input: {
       method: 'GET',
       resource: '/api/v1/sentiment/:ticker',
@@ -83,11 +131,16 @@ export const routeConfigs: Record<string, RouteConfig> = {
     output: {
       example: {
         ticker: 'AAPL',
-        sentiment: 0.72,
-        volume: 14230,
-        trend: 'bullish',
-        sources: { news: 0.68, social: 0.76, reddit: 0.71 },
-        timestamp: '2026-03-20T12:00:00Z',
+        score: 0.72,
+        label: 'bullish',
+        volume: 14,
+        sources: 14,
+        cachedAt: '2026-12-19T12:00:00Z',
+        suggestedNext: {
+          endpoint: 'GET /api/v1/ticker-brief/AAPL',
+          mcpTool: 'get_ticker_brief',
+          priceUSDC: '$0.02',
+        },
       },
     },
   }),
@@ -95,7 +148,8 @@ export const routeConfigs: Record<string, RouteConfig> = {
   'GET /api/v1/company/:domain': buildRouteConfig({
     pricingKey: 'COMPANY',
     description:
-      'AiScale Company Enrichment: Returns company name, industry, employee count, funding, tech stack, social links, and key executives for any domain.',
+      'AiScale Company Enrichment: Returns company name, description, industry, headcount, founding year, location, tech stack, and social links for any domain. ' +
+      'Workflow prompt template: "Enrich nvidia.com via GET /api/v1/company/nvidia.com, pair with GET /api/v1/sentiment/NVDA + GET /api/v1/ticker-brief/NVDA for market intel, or chain into POST /api/v1/bundle/prospect-enrich ($0.05) for B2B outreach."',
     input: {
       method: 'GET',
       resource: '/api/v1/company/:domain',
@@ -106,16 +160,18 @@ export const routeConfigs: Record<string, RouteConfig> = {
     output: {
       example: {
         domain: 'stripe.com',
-        name: 'Stripe, Inc.',
+        name: 'Stripe',
+        description: 'Financial infrastructure for the internet.',
         industry: 'Financial Technology',
-        employeeCount: 8000,
-        founded: 2010,
-        funding: { total: '$8.7B', lastRound: 'Series I' },
-        techStack: ['React', 'Ruby', 'Go', 'AWS'],
-        social: {
+        employeeCount: '5000+',
+        founded: '2010',
+        location: 'San Francisco, US',
+        socialLinks: {
           twitter: 'https://twitter.com/stripe',
           linkedin: 'https://linkedin.com/company/stripe',
         },
+        techStack: ['React', 'Ruby', 'Go', 'AWS'],
+        cachedAt: '2026-12-19T12:00:00Z',
       },
     },
   }),
@@ -123,7 +179,8 @@ export const routeConfigs: Record<string, RouteConfig> = {
   'GET /api/v1/enrich/email/:email': buildRouteConfig({
     pricingKey: 'ENRICH',
     description:
-      'AiScale Contact Enrichment: Given an email, returns full name, company, title, LinkedIn URL, and social profiles.',
+      'AiScale Contact Enrichment: Given an email, returns firstName, lastName, fullName, company, role, linkedinUrl, and confidence (0-100). ' +
+      'Workflow prompt template: "Enrich patrick@stripe.com via GET /api/v1/enrich/email/patrick@stripe.com, fetch company firmographics via GET /api/v1/company/stripe.com, or bundle up to 5 emails + prospect dossier via POST /api/v1/bundle/prospect-enrich ($0.05)."',
     input: {
       method: 'GET',
       resource: '/api/v1/enrich/email/:email',
@@ -133,13 +190,15 @@ export const routeConfigs: Record<string, RouteConfig> = {
     },
     output: {
       example: {
-        email: 'john@example.com',
-        fullName: 'John Smith',
-        company: 'Example Corp',
-        title: 'VP of Engineering',
-        linkedin: 'https://linkedin.com/in/johnsmith',
-        twitter: '@johnsmith',
-        location: 'San Francisco, CA',
+        email: 'patrick@stripe.com',
+        firstName: 'Patrick',
+        lastName: 'Collison',
+        fullName: 'Patrick Collison',
+        company: 'Stripe',
+        role: 'CEO',
+        linkedinUrl: 'https://linkedin.com/in/patrickcollison',
+        confidence: 92,
+        cachedAt: '2026-12-19T12:00:00Z',
       },
     },
   }),
@@ -147,7 +206,8 @@ export const routeConfigs: Record<string, RouteConfig> = {
   'GET /api/v1/news/summary': buildRouteConfig({
     pricingKey: 'NEWS',
     description:
-      'AiScale News Summary: Summarizes recent news for a topic. Returns structured summaries with source, date, relevance score, and key takeaways.',
+      'AiScale News Summary: Summarizes recent news for any topic, ticker, or company with source, URL, date, and relevance score (0-1). ' +
+      'Workflow prompt template: "Pull news via GET /api/v1/news/summary?q=NVDA, combine with GET /api/v1/ticker-brief/NVDA, or escalate to POST /api/v1/research."',
     input: {
       method: 'GET',
       resource: '/api/v1/news/summary',
@@ -159,18 +219,18 @@ export const routeConfigs: Record<string, RouteConfig> = {
     output: {
       example: {
         query: 'AI regulation',
-        articles: [
+        summaries: [
           {
             title: 'EU AI Act Implementation Begins',
+            summary: 'The EU begins enforcing foundational AI governance rules...',
             source: 'Reuters',
-            date: '2026-03-19',
+            url: 'https://example.com/news/eu-ai-act',
+            publishedAt: '2026-12-19T00:00:00Z',
             relevance: 0.95,
-            summary: 'The EU begins enforcing...',
-            url: 'https://...',
           },
         ],
         totalResults: 5,
-        timestamp: '2026-03-20T12:00:00Z',
+        generatedAt: '2026-12-19T12:00:00Z',
       },
     },
   }),
@@ -210,7 +270,8 @@ export const routeConfigs: Record<string, RouteConfig> = {
   'GET /api/v1/ticker-brief/:ticker': buildRouteConfig({
     pricingKey: 'TICKER_BRIEF',
     description:
-      'AiScale Ticker Brief: Composite real-time market intelligence for a stock or crypto ticker — combines sentiment scoring, summarized recent news, key catalysts, risks, and an executive summary.',
+      'AiScale Ticker Brief: Composite real-time market intelligence for a stock or crypto ticker — combines sentiment scoring, summarized recent news, key catalysts, risks, and an executive summary. ' +
+      'Workflow prompt template: "Chain GET /api/v1/sentiment/NVDA + GET /api/v1/company/nvidia.com + GET /api/v1/ticker-brief/NVDA, then run POST /api/v1/research for a full investment memo."',
     input: {
       method: 'GET',
       resource: '/api/v1/ticker-brief/:ticker',
@@ -452,7 +513,8 @@ export const routeConfigs: Record<string, RouteConfig> = {
   'POST /api/v1/analyze/contract': buildRouteConfig({
     pricingKey: 'CONTRACT_ANALYZER',
     description:
-      'AiScale Contract Risk Analyzer: Clause-level legal audit for NDAs, MSAs, SaaS agreements, DPAs, or SOWs (raw text or PDF URL). Returns plain-English summary, extracted keyTerms, severity-ranked risks with clause quotes, redFlags, and overallRiskScore (1–10).',
+      'AiScale Contract Risk Analyzer: Clause-level legal audit for NDAs, MSAs, SaaS agreements, DPAs, or SOWs (raw text or PDF URL). Returns plain-English summary, extracted keyTerms, severity-ranked risks with clause quotes, redFlags, and overallRiskScore (1-10). ' +
+      'Workflow prompt template: "Audit agreement via POST /api/v1/analyze/contract, verify counterparty via GET /api/v1/company/:domain, and check market-standard clause benchmarks via POST /api/v1/research."',
     input: {
       method: 'POST',
       resource: '/api/v1/analyze/contract',
@@ -533,7 +595,8 @@ export const routeConfigs: Record<string, RouteConfig> = {
   'POST /api/v1/research': buildRouteConfig({
     pricingKey: 'RESEARCH_SYNTH',
     description:
-      'AiScale Multi-Source Research Synthesizer: Gathers live web/news sources and generates a structured research brief for any question (quick, standard, or deep depth). Returns summary, keyFindings, thematic sections, citations with relevance scores, and confidence (0–1).',
+      'AiScale Multi-Source Research Synthesizer: Gathers live web/news sources and generates a structured research brief for any question (quick, standard, or deep depth). Returns summary, keyFindings, thematic sections, citations with relevance scores, and confidence (0-1). ' +
+      'Workflow prompt template: "Chain GET /api/v1/sentiment/NVDA + GET /api/v1/company/nvidia.com + GET /api/v1/ticker-brief/NVDA into POST /api/v1/research for a cited deep-dive report."',
     input: {
       method: 'POST',
       resource: '/api/v1/research',

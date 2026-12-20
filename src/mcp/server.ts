@@ -31,9 +31,16 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   CallToolRequestSchema,
+  GetPromptRequestSchema,
+  ListPromptsRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { MCP_TOOLS as TOOLS, getNextRecommendedTools } from './tools';
+import {
+  MCP_TOOLS as TOOLS,
+  MCP_WORKFLOW_PROMPTS,
+  getNextRecommendedTools,
+  renderWorkflowPrompt,
+} from './tools';
 
 const PLATFORM_URL = process.env.PLATFORM_URL ?? 'https://agents.aiscale.pro';
 const PRIVATE_KEY = process.env.MCP_PRIVATE_KEY ?? '';
@@ -269,6 +276,7 @@ async function main(): Promise<void> {
     {
       capabilities: {
         tools: {},
+        prompts: {},
       },
     }
   );
@@ -276,6 +284,25 @@ async function main(): Promise<void> {
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: TOOLS,
   }));
+
+  server.setRequestHandler(ListPromptsRequestSchema, async () => ({
+    prompts: MCP_WORKFLOW_PROMPTS.map(({ name, description, arguments: promptArgs }) => ({
+      name,
+      description,
+      arguments: promptArgs,
+    })),
+  }));
+
+  server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+    const rendered = renderWorkflowPrompt(
+      request.params.name,
+      (request.params.arguments ?? {}) as Record<string, string>
+    );
+    if (!rendered) {
+      throw new Error(`Unknown prompt: ${request.params.name}`);
+    }
+    return rendered;
+  });
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
