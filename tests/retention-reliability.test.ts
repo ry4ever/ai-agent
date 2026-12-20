@@ -23,10 +23,13 @@ import {
   mintRetentionCreditToken,
   verifyAndConsumeRetentionCredit,
   resetRetentionStateForTests,
+  assignRetentionExperimentVariant,
+  getRetentionTelemetry,
   RETENTION_OFFER_HEADER,
   RETENTION_CREDIT_TOKEN_HEADER,
   RETENTION_CREDIT_REDEEMED_HEADER,
   RETENTION_CREDIT_STATUS_HEADER,
+  RETENTION_EXPERIMENT_HEADER,
   X402_DISCOUNT_HEADER,
 } from '../src/middleware/retention-triggers';
 import { classifyAgentRetention, buildSingleCallDropoffReport } from '../src/admin/queries';
@@ -177,6 +180,9 @@ describe('Admin Hub weekly churn monitor', () => {
     expect(html).toContain('Single-Call Drop-Off Analysis');
     expect(html).toContain('id="dropoff-summary"');
     expect(html).toContain('id="dropoff-tbody"');
+    expect(html).toContain('Trial Credit Redemption &amp; A/B Discount Experiment');
+    expect(html).toContain('id="retention-ab-summary"');
+    expect(html).toContain('id="retention-ab-tbody"');
   });
 
   it('analyzes single-call drop-off patterns by entry endpoint and billing rail', () => {
@@ -402,6 +408,119 @@ describe('Automated retention triggers & returning-agent trial credits', () => {
       valid: false,
       reason: 'agent_mismatch',
     });
+  });
+
+  it('runs deterministic A/B single-call exit discount variants and tracks live redemption telemetry', async () => {
+    const paywallSpy = vi.fn((req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (req.headers['x-payment']) {
+        next();
+        return;
+      }
+      res.status(402).json({ error: 'Payment required' });
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use(retentionTriggersHeader);
+
+    app.get(
+      '/api/v1/company/:domain',
+      createBillingMiddleware('GET /api/v1/company/:domain', paywallSpy),
+      (req, res) => res.json({ domain: req.params.domain })
+    );
+    app.get(
+      '/api/v1/ticker-brief/:ticker',
+      createBillingMiddleware('GET /api/v1/ticker-brief/:ticker', paywallSpy),
+      (req, res) => res.json({ ticker: req.params.ticker })
+    );
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Bind failed');
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    // Find deterministic wallets in Variant A and Variant B
+    let walletA = '';
+    let walletB = '';
+    for (let i = 0; i < 100 && (!walletA || !walletB); i++) {
+      const candidate = `0xwallet_${i.toString().padStart(4, '0')}`;
+      const assigned = assignRetentionExperimentVariant(candidate);
+      if (assigned.id === 'A' && !walletA) walletA = candidate;
+      if (assigned.id === 'B' && !walletB) walletB = candidate;
+    }
+    expect(walletA).toBeTruthy();
+    expect(walletB).toBeTruthy();
+
+    try {
+      // Variant A caller hits /api/v1/company/stripe.com -> gets $0.008 credit & prospect-enrich bundle recommendation
+      const resA = await fetch(`${base}/api/v1/company/stripe.com`, {
+        headers: { 'x-payment': fakeX402PaymentHeader(walletA) },
+      });
+      expect(resA.status).toBe(200);
+      expect(resA.headers.get(RETENTION_EXPERIMENT_HEADER)).toContain('variant=A');
+      const offerA = JSON.parse(resA.headers.get(RETENTION_OFFER_HEADER)!) as {
+        variant: string;
+        maxCreditUSDC: string;
+        recommendedBundle: string;
+        creditToken: string;
+      };
+      expect(offerA).toMatchObject({
+        variant: 'A',
+        maxCreditUSDC: '$0.008',
+        recommendedBundle: 'POST /api/v1/bundle/prospect-enrich',
+      });
+
+      // Variant A ($0.008 cap) cannot redeem $0.02 ticker-brief
+      const rejectA = await fetch(`${base}/api/v1/ticker-brief/NVDA`, {
+        headers: { 'x-retention-credit': offerA.creditToken },
+      });
+      expect(rejectA.status).toBe(402);
+      expect(rejectA.headers.get(RETENTION_CREDIT_STATUS_HEADER)).toBe('route_not_eligible');
+
+      // Variant B caller hits /api/v1/company/linear.app -> gets $0.02 credit (3d TTL)
+      const resB = await fetch(`${base}/api/v1/company/linear.app`, {
+        headers: { 'x-payment': fakeX402PaymentHeader(walletB) },
+      });
+      expect(resB.status).toBe(200);
+      expect(resB.headers.get(RETENTION_EXPERIMENT_HEADER)).toContain('variant=B');
+      const offerB = JSON.parse(resB.headers.get(RETENTION_OFFER_HEADER)!) as {
+        variant: string;
+        maxCreditUSDC: string;
+        recommendedBundle: string;
+        creditToken: string;
+      };
+      expect(offerB).toMatchObject({
+        variant: 'B',
+        maxCreditUSDC: '$0.02',
+        recommendedBundle: 'POST /api/v1/bundle/prospect-enrich',
+      });
+
+      // Variant B ($0.02 cap) CAN redeem $0.02 /api/v1/ticker-brief/NVDA
+      const redeemB = await fetch(`${base}/api/v1/ticker-brief/NVDA`, {
+        headers: { 'x-retention-credit': offerB.creditToken },
+      });
+      expect(redeemB.status).toBe(200);
+      expect(redeemB.headers.get(RETENTION_CREDIT_REDEEMED_HEADER)).toBe('true');
+
+      // Verify live retention & A/B telemetry
+      const stats = getRetentionTelemetry();
+      expect(stats.creditsMinted).toBe(2);
+      expect(stats.creditsRedeemed).toBe(1);
+      expect(stats.creditsRejected).toBe(1);
+      expect(stats.redemptionRatePct).toBe(50);
+      expect(stats.byEntryEndpoint['/api/v1/company']).toEqual({
+        minted: 2,
+        redeemed: 1,
+        redemptionRatePct: 50,
+      });
+      expect(stats.byRedeemedEndpoint['/api/v1/ticker-brief']).toBe(1);
+      expect(stats.leadingVariant).toBe('B');
+      expect(stats.abVariants.find((v) => v.variant === 'B')?.redemptionRatePct).toBe(100);
+      expect(stats.abVariants.find((v) => v.variant === 'A')?.redemptionRatePct).toBe(0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    }
   });
 });
 

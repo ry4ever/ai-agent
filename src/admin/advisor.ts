@@ -75,7 +75,8 @@ const ALREADY_SHIPPED_CAPABILITIES = [
   'Upsell suggestedNext hints live on GET /api/v1/sentiment/:ticker, GET /api/v1/company/:domain, and GET /api/v1/enrich/email/:email',
   'MCP _meta.nextRecommendedTools workflow chains, read-only annotations, L1 + Redis caching, and deterministic JSON schema guards live',
   'Admin Hub weekly wallet churn classification (active / at_risk / churned / single_call) and entry-endpoint single-call drop-off cohort analysis live',
-  'Automated single-call retention triggers live: first-time paid agents receive HMAC-signed single-use trial credits (X-Retention-Credit-Token / X-Retention-Offer / X-X402-Discount) redeemable on entry data APIs, plus repeat-tier bundle discount headers',
+  'Automated single-call retention triggers, redemption monitoring, and A/B discount experiment live (single_call_exit_v1: Variant A $0.008/7d vs Variant B $0.02/3d; X-Retention-Credit-Token, X-Retention-Offer, X-Retention-Experiment, X-X402-Discount; live Admin Hub & /health telemetry)',
+  'Single-call /api/v1/company steering live: X-Next-Recommended-Tools #1 and company response recommendedBundle aggressively point directly to POST /api/v1/bundle/prospect-enrich ($0.05, up to 38% off) with domain-personalized messaging',
   'Sub-50ms L1+Redis caching optimizations live: 2,000-entry L1 LRU, 40ms Redis L2 read timeout, auto-pipelining, non-blocking L2 writes, singleflight coalescing, and X-Cache / Server-Timing telemetry',
   'External data provider integrations already implemented in code (Alpha Vantage in /api/v1/sentiment & /api/v1/ticker-brief, NewsAPI in /api/v1/news/summary & /api/v1/research, Hunter.io in /api/v1/enrich/email, Clearbit in /api/v1/company) with commercial-safe fallbacks (Finviz, Yahoo Finance RSS, Google News RSS, web scrape + Gemini) and live provider latency/error telemetry (X-Data-Provider, /health, npm run benchmark:providers); Note: Clearbit free API is sunset and NewsAPI free tier is non-commercial — do NOT propose building external fallback code integrations',
   'x402 Bazaar output schemas aligned with handlers, sharpened MCP tool examples, and landing/README use-case templates live',
@@ -122,6 +123,16 @@ function buildAdvisorPrompt(
           repeat_agents: report.single_call_dropoff.repeat_agents,
           repeat_rate_pct: report.single_call_dropoff.repeat_rate_pct,
           top_dropoff_endpoints: report.single_call_dropoff.by_entry_endpoint.slice(0, 5),
+        }
+      : null,
+    retention_telemetry: report.retention_telemetry
+      ? {
+          experiment_id: report.retention_telemetry.experimentId,
+          credits_minted: report.retention_telemetry.creditsMinted,
+          credits_redeemed: report.retention_telemetry.creditsRedeemed,
+          redemption_rate_pct: report.retention_telemetry.redemptionRatePct,
+          leading_variant: report.retention_telemetry.leadingVariant,
+          ab_variants: report.retention_telemetry.abVariants,
         }
       : null,
     cost_providers: report.cost_providers,

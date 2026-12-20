@@ -185,16 +185,16 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
   ],
   get_company_profile: [
     {
+      tool: 'run_prospect_enrich_bundle',
+      endpoint: 'POST /api/v1/bundle/prospect-enrich',
+      priceUSDC: '$0.05',
+      when: 'BEST NEXT STEP: Enrich up to 5 buyer emails at this domain alongside a full B2B prospect dossier (company intel, news, outreach opener) for $0.05 (save up to 38%).',
+    },
+    {
       tool: 'run_account_recon_bundle',
       endpoint: 'POST /api/v1/bundle/recon',
       priceUSDC: '$0.12',
       when: 'Combine prospect dossier, multi-contact enrichment, and competitor battlecard in one discounted call (save up to 33%).',
-    },
-    {
-      tool: 'run_prospect_enrich_bundle',
-      endpoint: 'POST /api/v1/bundle/prospect-enrich',
-      priceUSDC: '$0.05',
-      when: 'Enrich up to 5 buyer emails at this domain alongside a full B2B prospect dossier (save up to 38%).',
     },
     {
       tool: 'build_competitor_dossier',

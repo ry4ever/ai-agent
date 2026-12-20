@@ -46,6 +46,14 @@ export async function companyHandler(req: Request, res: Response): Promise<void>
     const result = await getCompanyData(req, domain);
     res.json({
       ...result,
+      recommendedBundle: {
+        endpoint: 'POST /api/v1/bundle/prospect-enrich',
+        mcpTool: 'run_prospect_enrich_bundle',
+        priceUSDC: `$${microToUSD(PRICING.BUNDLE_PROSPECT_ENRICH)}`,
+        maxSavingsPct: 38,
+        description: `Bundle up to 5 email enrichments at ${domain} + full B2B prospect dossier (company profile, recent news, pain points & outreach opener) for $${microToUSD(PRICING.BUNDLE_PROSPECT_ENRICH)} (save up to 38%).`,
+        exampleBody: { domain, emails: [`hello@${domain}`] },
+      },
       suggestedNext: [
         {
           endpoint: 'POST /api/v1/prospect',

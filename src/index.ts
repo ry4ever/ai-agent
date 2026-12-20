@@ -14,6 +14,7 @@ import {
   RETENTION_CREDIT_TOKEN_HEADER,
   RETENTION_CREDIT_REDEEMED_HEADER,
   RETENTION_CREDIT_STATUS_HEADER,
+  RETENTION_EXPERIMENT_HEADER,
   X402_DISCOUNT_HEADER,
 } from './middleware/retention-triggers';
 import { initRateLimiter, rateLimitByAgent } from './middleware/rate-limiter';
@@ -106,6 +107,7 @@ app.use(
       RETENTION_CREDIT_TOKEN_HEADER,
       RETENTION_CREDIT_REDEEMED_HEADER,
       RETENTION_CREDIT_STATUS_HEADER,
+      RETENTION_EXPERIMENT_HEADER,
       X402_DISCOUNT_HEADER,
       'X-Cache',
       'X-Cache-Latency-Ms',

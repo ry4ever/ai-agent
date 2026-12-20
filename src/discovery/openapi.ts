@@ -49,6 +49,11 @@ export function openapiHandler(_req: Request, res: Response): void {
                   'Automated retention trigger payload: first-call agents receive a single-use signed trial credit (redeemable via X-Retention-Credit on entry data APIs up to $0.008); repeat agents receive bundle discount offers.',
                 schema: { type: 'string' },
               },
+              'X-Retention-Experiment': {
+                description:
+                  'Active single-call exit A/B experiment assignment (exp=single_call_exit_v1; variant=A|B; max-credit-usdc=...; ttl-days=...).',
+                schema: { type: 'string' },
+              },
               'X-X402-Discount': {
                 description:
                   'Machine-readable returning-session trial credit or repeat-tier bundle discount metadata.',

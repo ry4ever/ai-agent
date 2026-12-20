@@ -52,7 +52,34 @@ export function getNextRecommendedToolsForRequest(
     (rule) => rule.method === normalizedMethod && rule.pattern.test(normalizedPath)
   );
   if (!match) return [];
-  return getNextRecommendedTools(match.toolName);
+
+  const base = getNextRecommendedTools(match.toolName);
+
+  // Personalize /api/v1/company/:domain recommendations with the exact target
+  // domain so single-call company agents transition directly into the discounted
+  // prospect-enrich ($0.05) or recon ($0.12) bundle.
+  if (match.toolName === 'get_company_profile') {
+    const domain = decodeURIComponent(normalizedPath.split('/').pop() ?? '').trim();
+    if (domain) {
+      return base.map((item) => {
+        if (item.tool === 'run_prospect_enrich_bundle') {
+          return {
+            ...item,
+            when: `BEST NEXT STEP for ${domain}: Bundle up to 5 email enrichments + full B2B prospect dossier with domain="${domain}" for $0.05 (save up to 38%).`,
+          };
+        }
+        if (item.tool === 'run_account_recon_bundle') {
+          return {
+            ...item,
+            when: `Full account recon for ${domain}: prospect dossier + multi-contact enrichment + competitor battlecard with domain="${domain}" for $0.12 (save up to 33%).`,
+          };
+        }
+        return item;
+      });
+    }
+  }
+
+  return base;
 }
 
 export function formatNextRecommendedToolsHeader(tools: NextRecommendedTool[]): string {

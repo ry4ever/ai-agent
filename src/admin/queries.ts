@@ -9,6 +9,10 @@ import {
   getProviderTelemetrySummary,
   type ProviderMetricsSummary,
 } from '../utils/provider-telemetry';
+import {
+  getRetentionTelemetry,
+  type RetentionTelemetrySummary,
+} from '../middleware/retention-triggers';
 
 export type BillingRail = 'x402' | 'zeroclick';
 export type ProposalCategory = 'pricing' | 'growth' | 'retention' | 'cost' | 'product';
@@ -355,6 +359,7 @@ export interface AdminReport {
   endpoints: EndpointPerformance[];
   top_agents: TopAgentSummary[];
   single_call_dropoff?: SingleCallDropoffReport;
+  retention_telemetry?: RetentionTelemetrySummary;
   cost_providers: CostProviderSummary[];
   platform: PlatformReadiness;
 }
@@ -864,6 +869,7 @@ export async function getAdminReport(days = 30): Promise<AdminReport> {
     endpoints,
     top_agents: topAgents,
     single_call_dropoff: singleCallDropoff,
+    retention_telemetry: getRetentionTelemetry(),
     cost_providers: costProviders,
     platform,
   };

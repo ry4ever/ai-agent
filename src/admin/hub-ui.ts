@@ -862,6 +862,32 @@ export function renderAdminHubHtml(): string {
           </table>
         </div>
       </div>
+
+      <div class="card" style="margin-top:1rem">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Trial Credit Redemption &amp; A/B Discount Experiment</div>
+            <div class="card-sub">Live monitoring for HMAC-signed <code>X-Retention-Credit-Token</code> redemptions and single-call exit discount A/B variants (A: $0.008/7d vs B: $0.02/3d)</div>
+          </div>
+          <div id="retention-ab-summary" style="display:flex;gap:.35rem;flex-wrap:wrap"></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Variant</th>
+                <th>Experiment Policy</th>
+                <th class="num">Max Credit</th>
+                <th class="num">TTL</th>
+                <th class="num">Minted</th>
+                <th class="num">Redeemed</th>
+                <th class="num">Redemption %</th>
+              </tr>
+            </thead>
+            <tbody id="retention-ab-tbody"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- ── TAB 2: AI GROWTH ADVISOR ── -->
@@ -1455,6 +1481,46 @@ export function renderAdminHubHtml(): string {
     }).join('');
     bindCopyButtons($('agents-tbody'));
     renderSingleCallDropoff(report);
+    renderRetentionExperiment(report);
+  }
+
+  function renderRetentionExperiment(report) {
+    const rt = report.retention_telemetry;
+    const summaryEl = $('retention-ab-summary');
+    const tbody = $('retention-ab-tbody');
+    if (!tbody) return;
+
+    if (!rt || !rt.abVariants) {
+      if (summaryEl) summaryEl.innerHTML = '';
+      tbody.innerHTML = '<tr><td colspan="7" class="muted" style="text-align:center;padding:1.25rem">Retention telemetry unavailable.</td></tr>';
+      return;
+    }
+
+    if (summaryEl) {
+      const rateStr = rt.redemptionRatePct !== null ? rt.redemptionRatePct + '%' : '—';
+      const leadPill = rt.leadingVariant
+        ? '<span class="pill pill-green">Leading: Variant ' + esc(rt.leadingVariant) + '</span>'
+        : '<span class="pill pill-muted">Collecting data</span>';
+      summaryEl.innerHTML =
+        '<span class="pill pill-blue">Minted: ' + rt.creditsMinted + '</span>' +
+        '<span class="pill pill-green">Redeemed: ' + rt.creditsRedeemed + ' (' + esc(rateStr) + ')</span>' +
+        '<span class="pill pill-amber">Rejected: ' + rt.creditsRejected + '</span>' +
+        leadPill;
+    }
+
+    tbody.innerHTML = rt.abVariants.map((v) => {
+      const isLeader = rt.leadingVariant === v.variant;
+      const pill = isLeader ? 'pill-green' : 'pill-muted';
+      return '<tr>' +
+        '<td><span class="pill ' + pill + '">Variant ' + esc(v.variant) + '</span></td>' +
+        '<td><code>' + esc(v.label) + '</code></td>' +
+        '<td class="num">$' + Number(v.maxCreditUsd).toFixed(v.maxCreditUsd >= 0.01 ? 2 : 3) + '</td>' +
+        '<td class="num">' + v.ttlDays + 'd</td>' +
+        '<td class="num">' + v.minted + '</td>' +
+        '<td class="num green">' + v.redeemed + '</td>' +
+        '<td class="num">' + v.redemptionRatePct + '%</td>' +
+      '</tr>';
+    }).join('');
   }
 
   function renderSingleCallDropoff(report) {

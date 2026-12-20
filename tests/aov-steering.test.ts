@@ -194,9 +194,17 @@ describe('Composite follow-up hints on atomic endpoints', () => {
     expect(res.statusCode).toBe(200);
     const body = res.body as {
       domain: string;
+      recommendedBundle: { endpoint: string; mcpTool: string; priceUSDC: string; maxSavingsPct: number; exampleBody: { domain: string } };
       suggestedNext: Array<{ endpoint: string; mcpTool: string; priceUSDC: string; exampleBody: { domain: string } }>;
     };
     expect(body.domain).toBe('stripe.com');
+    expect(body.recommendedBundle).toMatchObject({
+      endpoint: 'POST /api/v1/bundle/prospect-enrich',
+      mcpTool: 'run_prospect_enrich_bundle',
+      priceUSDC: '$0.05',
+      maxSavingsPct: 38,
+      exampleBody: { domain: 'stripe.com' },
+    });
     expect(body.suggestedNext).toHaveLength(2);
     expect(body.suggestedNext[0]).toMatchObject({
       endpoint: 'POST /api/v1/prospect',
@@ -256,6 +264,7 @@ describe('X-Next-Recommended-Tools HTTP response header middleware', () => {
   it('stamps X-Next-Recommended-Tools on 2xx API responses and omits it on 4xx/5xx or non-API routes', async () => {
     const app = express();
     app.use(nextRecommendedToolsHeader);
+    app.get('/api/v1/company/:domain', (_req, res) => res.json({ domain: 'stripe.com' }));
     app.get('/api/v1/enrich/email/:email', (_req, res) => res.json({ email: 'jane@stripe.com' }));
     app.post('/api/v1/prospect', (_req, res) => res.json({ ok: true }));
     app.post('/api/v1/bundle/recon', (_req, res) => res.json({ ok: true }));
@@ -275,6 +284,22 @@ describe('X-Next-Recommended-Tools HTTP response header middleware', () => {
     const base = `http://127.0.0.1:${addr.port}`;
 
     try {
+      // Single-call /api/v1/company/:domain aggressively points #1 to /api/v1/bundle/prospect-enrich with domain context
+      const companyRes = await fetch(`${base}/api/v1/company/stripe.com`);
+      expect(companyRes.status).toBe(200);
+      const companyTools = JSON.parse(companyRes.headers.get(NEXT_RECOMMENDED_TOOLS_HEADER)!) as Array<{
+        tool: string;
+        endpoint: string;
+        priceUSDC: string;
+        when: string;
+      }>;
+      expect(companyTools[0]).toMatchObject({
+        tool: 'run_prospect_enrich_bundle',
+        endpoint: 'POST /api/v1/bundle/prospect-enrich',
+        priceUSDC: '$0.05',
+      });
+      expect(companyTools[0].when).toContain('stripe.com');
+
       // Atomic email enrichment guides into discounted prospect-enrich & recon bundles
       const enrichRes = await fetch(`${base}/api/v1/enrich/email/jane@stripe.com`);
       expect(enrichRes.status).toBe(200);

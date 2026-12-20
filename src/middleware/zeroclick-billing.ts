@@ -19,6 +19,7 @@ import {
   RETENTION_CREDIT_REQUEST_HEADER,
   RETENTION_CREDIT_STATUS_HEADER,
   isTrialCreditEligibleRoute,
+  recordRetentionRejection,
   resolveAgentIdentifier,
   verifyAndConsumeRetentionCredit,
   type RetentionRequest,
@@ -463,10 +464,18 @@ export function createBillingMiddleware(
 
     if (creditToken && !hasX402PaymentHeader(req)) {
       if (!trialCreditEligible) {
+        recordRetentionRejection({
+          agentId: resolveAgentIdentifier(req),
+          reason: 'route_not_eligible',
+          targetEndpoint: spec.endpointLabel,
+        });
         res.setHeader(RETENTION_CREDIT_STATUS_HEADER, 'route_not_eligible');
       } else {
         const tryConsumeCredit = (): void => {
-          void verifyAndConsumeRetentionCredit(creditToken, resolveAgentIdentifier(req))
+          void verifyAndConsumeRetentionCredit(creditToken, {
+            expectedAgentId: resolveAgentIdentifier(req),
+            routeKey,
+          })
             .then((verification) => {
               if (verification.valid) {
                 const r = req as RetentionRequest;
@@ -478,6 +487,8 @@ export function createBillingMiddleware(
                   routeKey,
                   agentId: verification.agentId,
                   nonce: verification.nonce,
+                  variant: verification.variant,
+                  entryEndpoint: verification.entryEndpoint,
                 });
                 next();
                 return;
