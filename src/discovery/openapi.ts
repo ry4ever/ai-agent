@@ -1,5 +1,9 @@
 import { Request, Response } from 'express';
 import { SERVICE_DEFINITIONS } from '../config/services';
+import {
+  ZEROCLICK_QUICKSTART_GUIDE,
+  getZeroClickSpecForService,
+} from '../config/zeroclick';
 
 const AGENT_BASE = process.env.AGENT_URL ?? 'https://agents.aiscale.pro';
 
@@ -29,16 +33,29 @@ export function openapiHandler(_req: Request, res: Response): void {
         }))
       : [];
 
+    const zcSpec = getZeroClickSpecForService(svc.method, svc.endpoint);
+
     paths[specPath] = {
       [svc.method.toLowerCase()]: {
         operationId,
         summary: svc.description,
         tags: [svc.category],
+        ...(zcSpec
+          ? {
+              'x-zeroclick-service-slug': zcSpec.serviceSlug,
+              'x-zeroclick-meter-slug': zcSpec.meterSlug,
+            }
+          : {}),
         parameters,
         responses: {
           '200': {
-            description: `Successful response. Price: ${svc.priceDisplay} USDC settled on-chain via x402.`,
+            description: `Successful response. Price: ${svc.priceDisplay} USDC settled via x402 on Base or synchronously metered via ZeroClick (zc-usage).`,
             headers: {
+              'zc-usage': {
+                description:
+                  'ZeroClick synchronous usage metering header stamped on 2xx ZeroClick-signed requests (JSON array with serviceSlug, meterSlug="requests", quantity=1).',
+                schema: { type: 'string' },
+              },
               'X-Next-Recommended-Tools': {
                 description:
                   'JSON-encoded array of recommended follow-up tools/bundles ({ tool, endpoint, priceUSDC, when }) to guide autonomous agents into higher-tier composite calls.',
@@ -101,11 +118,12 @@ export function openapiHandler(_req: Request, res: Response): void {
       title: 'AiScale Agent Services',
       version: '1.1.0',
       description:
-        'Pay-per-call AI APIs secured by x402 micropayments in USDC on Base. See https://agents.aiscale.pro for details.',
+        'Pay-per-call AI APIs monetized via dual rails: ZeroClick storefront (https://pay.agents.aiscale.pro) with signed usage metering and x402 micropayments in USDC on Base. See https://agents.aiscale.pro for details.',
       contact: { url: 'https://agents.aiscale.pro' },
       license: { name: 'MIT' },
     },
     servers: [{ url: AGENT_BASE }],
+    'x-zeroclick-storefront': ZEROCLICK_QUICKSTART_GUIDE,
     paths,
     components: {
       securitySchemes: {
@@ -113,10 +131,17 @@ export function openapiHandler(_req: Request, res: Response): void {
           type: 'http',
           scheme: 'x402',
           description:
-            'All paid endpoints require an X-PAYMENT header carrying a signed EIP-3009 USDC authorization. See https://www.x402.org and the resource registry at /.well-known/x402.',
+            'Pay-per-call x402 micropayments via X-PAYMENT / PAYMENT-SIGNATURE header carrying a signed EIP-3009 USDC authorization on Base. See https://www.x402.org and /.well-known/x402.',
+        },
+        zeroclick: {
+          type: 'apiKey',
+          in: 'header',
+          name: 'zc-signature',
+          description:
+            'ZeroClick agent storefront (https://pay.agents.aiscale.pro). Requests forwarded by ZeroClick carry HMAC-SHA256 zc-signature and receive synchronous zc-usage metering headers on 2xx responses.',
         },
       },
     },
-    security: [{ x402: [] }],
+    security: [{ x402: [] }, { zeroclick: [] }],
   });
 }

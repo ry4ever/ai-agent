@@ -1,6 +1,6 @@
 # AiScale Agent Services — MCP Server
 
-> Give any AI agent real-world skills: competitor battlecards, B2B prospect dossiers, ticker briefs, deep research, contract risk audits, and OWASP code review — paid per-request via [x402](https://x402.org) micropayments in USDC on Base L2. No API keys, no subscriptions.
+> Give any AI agent real-world skills: competitor battlecards, B2B prospect dossiers, ticker briefs, deep research, contract risk audits, and OWASP code review — paid per-request via **[ZeroClick](https://pay.agents.aiscale.pro)** (Pay-as-you-go & Prepaid credits, no wallet required) or **[x402](https://x402.org)** micropayments in USDC on Base L2. No API keys, no subscriptions.
 
 This package ships an **[MCP](https://modelcontextprotocol.io) server** that exposes the [AiScale Agent Services](https://agents.aiscale.pro) platform as tools to Claude Desktop, Cursor, VS Code, and any other MCP-compatible client.
 
@@ -137,6 +137,37 @@ With payment enabled:
 }
 ```
 
+## ZeroClick Storefront (`pay.agents.aiscale.pro`) & Signed Usage Metering
+
+Every AiScale endpoint is live on the **[ZeroClick Agent Storefront](https://pay.agents.aiscale.pro)** so agents can pay via Pay-as-you-go or Prepaid credits without setting up a Base wallet:
+
+- **Storefront discovery:** `https://pay.agents.aiscale.pro/llms.txt` · `https://pay.agents.aiscale.pro/manifest.json`
+- **Well-known quick-start guides:** `https://agents.aiscale.pro/.well-known/agent-services` · `https://agents.aiscale.pro/.well-known/agent.json` · `https://agents.aiscale.pro/.well-known/x402`
+- **Signed usage metering (`@zeroclickai/sellers`):** ZeroClick signs forwarded requests with `zc-signature` (HMAC-SHA256), and AiScale stamps synchronous `zc-usage` headers strictly on HTTP `2xx` responses (errors are never billed):
+
+```bash
+# Deep Research ($0.15 -> serviceSlug: research-synthesis, meterSlug: requests)
+curl -X POST https://pay.agents.aiscale.pro/api/v1/research \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <ZEROCLICK_TOKEN>" \
+  -d '{"question":"Enterprise adoption of agentic commerce and x402","depth":"standard"}'
+# 200 OK header -> zc-usage: [{"serviceSlug":"research-synthesis","meterSlug":"requests","quantity":1}]
+
+# B2B Prospect Dossier ($0.05 -> serviceSlug: prospect-dossier, meterSlug: requests)
+curl -X POST https://pay.agents.aiscale.pro/api/v1/prospect \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <ZEROCLICK_TOKEN>" \
+  -d '{"email":"jane@stripe.com","domain":"stripe.com"}'
+# 200 OK header -> zc-usage: [{"serviceSlug":"prospect-dossier","meterSlug":"requests","quantity":1}]
+
+# Company Profile ($0.005 -> serviceSlug: company-profile, meterSlug: requests)
+curl https://pay.agents.aiscale.pro/api/v1/company/stripe.com \
+  -H "Authorization: Bearer <ZEROCLICK_TOKEN>"
+# 200 OK header -> zc-usage: [{"serviceSlug":"company-profile","meterSlug":"requests","quantity":1}]
+```
+
+See [src/mcp/README.md](src/mcp/README.md) for full `@zeroclickai/sellers` SDK integration details and MCP client setup.
+
 ## How payments work
 
 Without `MCP_PRIVATE_KEY`, calling a paid tool returns `402 Payment Required` with payment details. To enable automatic payments:
@@ -148,6 +179,7 @@ Without `MCP_PRIVATE_KEY`, calling a paid tool returns `402 Payment Required` wi
 ## Links
 
 - **Live API:** https://agents.aiscale.pro
+- **ZeroClick Agent Storefront:** https://pay.agents.aiscale.pro
 - **Source:** https://github.com/ry4ever/ai-agent
 - **x402 protocol:** https://x402.org
 

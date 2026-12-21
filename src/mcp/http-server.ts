@@ -36,7 +36,11 @@ import {
 // with MCP_PRIVATE_KEY set locally.
 
 const PAYMENT_INSTRUCTIONS =
-  'This is a paid service. To make calls:\n' +
+  'This is a paid service supporting two billing rails:\n\n' +
+  'Option A — ZeroClick Storefront (no crypto wallet required; Pay-as-you-go or Prepaid credits):\n' +
+  '  Storefront & live catalog: https://pay.agents.aiscale.pro/llms.txt\n' +
+  '  Quick-start & signed usage metering: https://agents.aiscale.pro/.well-known/agent-services\n\n' +
+  'Option B — x402 USDC on Base (via stdio MCP):\n' +
   '1. npm install -g agent-services-platform\n' +
   '2. Set MCP_PRIVATE_KEY to your wallet key (0x...)\n' +
   '3. Run aiscale-mcp or use the stdio MCP server\n\n' +
@@ -77,6 +81,7 @@ function callTool(
           })),
           install: 'npm install -g agent-services-platform',
           website: 'https://agents.aiscale.pro',
+          zeroClickStorefront: 'https://pay.agents.aiscale.pro',
           nextRecommendedTools: getNextRecommendedTools('list_services'),
         }, null, 2),
       }],

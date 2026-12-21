@@ -1,8 +1,13 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import fs from 'fs';
+import path from 'path';
 import http from 'http';
 import express from 'express';
 import { landingHandler } from '../src/discovery/landing';
 import { llmsHandler, buildLlmsTxt } from '../src/discovery/llms';
+import { registryHandler } from '../src/discovery/registry';
+import { agentCardHandler } from '../src/discovery/agent-card';
+import { openapiHandler } from '../src/discovery/openapi';
 import {
   ZEROCLICK_AGENT_CALLOUT,
   ZEROCLICK_BADGE_DARK,
@@ -43,6 +48,11 @@ describe('ZeroClick website integration', () => {
     app.use(zeroClickMarkdownNegotiation);
     app.get('/', landingHandler);
     app.get('/llms.txt', llmsHandler);
+    app.get('/.well-known/agent-services', registryHandler);
+    app.get('/.well-known/x402', registryHandler);
+    app.get('/.well-known/agent.json', agentCardHandler);
+    app.get('/.well-known/agent-card.json', agentCardHandler);
+    app.get('/openapi.json', openapiHandler);
     app.get('/health', (_req, res) => res.json({ status: 'ok' }));
     app.get('/api/v1/company/:domain', (req, res) => res.json({ domain: req.params.domain }));
     return app;
@@ -152,5 +162,105 @@ describe('ZeroClick website integration', () => {
     });
     expect(healthRes.status).toBe(200);
     expect(await healthRes.json()).toEqual({ status: 'ok' });
+  });
+
+  it('publishes ZeroClick quick-start guides and signed usage metering examples on /.well-known/* and /openapi.json', async () => {
+    const { server, baseUrl } = await startServer(createSiteApp());
+    servers.push(server);
+
+    // /.well-known/agent-services & /.well-known/x402
+    for (const wkPath of ['/.well-known/agent-services', '/.well-known/x402']) {
+      const res = await fetch(`${baseUrl}${wkPath}`);
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as {
+        billingRails: string[];
+        zeroclick: {
+          storefrontUrl: string;
+          llmsTxtUrl: string;
+          manifestUrl: string;
+          signingProtocol: { inboundHeaders: string[]; outboundUsageHeader: string };
+          quickStartSteps: string[];
+          featuredSignedMeteringExamples: Array<{
+            endpoint: string;
+            serviceSlug: string;
+            responseUsageHeader: string;
+            curlExample: string;
+          }>;
+        };
+        services: Array<{
+          endpoint: string;
+          zeroClick?: { serviceSlug: string; meterSlug: string; storefrontUrl: string };
+        }>;
+      };
+
+      expect(data.billingRails).toEqual(['x402', 'zeroclick']);
+      expect(data.zeroclick.storefrontUrl).toBe('https://pay.agents.aiscale.pro');
+      expect(data.zeroclick.signingProtocol.inboundHeaders).toContain('zc-signature');
+      expect(data.zeroclick.signingProtocol.outboundUsageHeader).toBe('zc-usage');
+      expect(data.zeroclick.quickStartSteps.length).toBeGreaterThanOrEqual(3);
+
+      const exampleEndpoints = data.zeroclick.featuredSignedMeteringExamples.map((e) => e.endpoint);
+      expect(exampleEndpoints).toEqual(['/api/v1/research', '/api/v1/prospect', '/api/v1/company/:domain']);
+      for (const ex of data.zeroclick.featuredSignedMeteringExamples) {
+        expect(ex.curlExample).toContain('https://pay.agents.aiscale.pro');
+        expect(ex.responseUsageHeader).toContain(ex.serviceSlug);
+      }
+
+      const researchSvc = data.services.find((s) => s.endpoint === '/api/v1/research');
+      const prospectSvc = data.services.find((s) => s.endpoint === '/api/v1/prospect');
+      const companySvc = data.services.find((s) => s.endpoint === '/api/v1/company/:domain');
+      expect(researchSvc?.zeroClick?.serviceSlug).toBe('research-synthesis');
+      expect(prospectSvc?.zeroClick?.serviceSlug).toBe('prospect-dossier');
+      expect(companySvc?.zeroClick?.serviceSlug).toBe('company-profile');
+    }
+
+    // /.well-known/agent.json & /.well-known/agent-card.json
+    for (const cardPath of ['/.well-known/agent.json', '/.well-known/agent-card.json']) {
+      const res = await fetch(`${baseUrl}${cardPath}`);
+      expect(res.status).toBe(200);
+      const card = (await res.json()) as {
+        security: string[];
+        securitySchemes: Record<string, { name?: string }>;
+        _zeroclick_quickstart: { storefrontUrl: string; featuredSignedMeteringExamples: unknown[] };
+      };
+      expect(card.security).toContain('zeroclick');
+      expect(card.securitySchemes.zeroclick?.name).toBe('zc-signature');
+      expect(card._zeroclick_quickstart.storefrontUrl).toBe('https://pay.agents.aiscale.pro');
+      expect(card._zeroclick_quickstart.featuredSignedMeteringExamples).toHaveLength(3);
+    }
+
+    // /openapi.json
+    const oaRes = await fetch(`${baseUrl}/openapi.json`);
+    expect(oaRes.status).toBe(200);
+    const spec = (await oaRes.json()) as {
+      'x-zeroclick-storefront': { storefrontUrl: string };
+      components: { securitySchemes: Record<string, { name?: string }> };
+      paths: Record<string, Record<string, { 'x-zeroclick-service-slug'?: string; responses: Record<string, { headers?: Record<string, unknown> }> }>>;
+    };
+    expect(spec['x-zeroclick-storefront'].storefrontUrl).toBe('https://pay.agents.aiscale.pro');
+    expect(spec.components.securitySchemes.zeroclick?.name).toBe('zc-signature');
+    expect(spec.paths['/api/v1/research']?.post?.['x-zeroclick-service-slug']).toBe('research-synthesis');
+    expect(spec.paths['/api/v1/prospect']?.post?.responses?.['200']?.headers?.['zc-usage']).toBeDefined();
+  });
+
+  it('documents ZeroClick SDK integration and signed usage metering examples in MCP README, root README, and /llms.txt', () => {
+    const mcpReadme = fs.readFileSync(path.resolve(__dirname, '../src/mcp/README.md'), 'utf8');
+    const rootReadme = fs.readFileSync(path.resolve(__dirname, '../README.md'), 'utf8');
+    const llms = buildLlmsTxt();
+
+    expect(mcpReadme).toContain('@zeroclickai/sellers');
+    expect(mcpReadme).toContain('pay.agents.aiscale.pro');
+    expect(mcpReadme).toContain('zc-usage');
+    expect(mcpReadme).toContain('research-synthesis');
+    expect(mcpReadme).toContain('prospect-dossier');
+    expect(mcpReadme).toContain('company-profile');
+
+    expect(rootReadme).toContain('pay.agents.aiscale.pro');
+    expect(rootReadme).toContain('zc-usage');
+    expect(rootReadme).toContain('@zeroclickai/sellers');
+
+    expect(llms).toContain('research-synthesis');
+    expect(llms).toContain('prospect-dossier');
+    expect(llms).toContain('company-profile');
   });
 });

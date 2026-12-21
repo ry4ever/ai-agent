@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { PRICING, microToUSD } from '../config/pricing';
 import { isMainnet, getChainId, getUsdcContract, FACILITATOR_URL, BAZAAR_DISCOVERY_URL } from '../config/network';
+import { ZEROCLICK_QUICKSTART_GUIDE } from '../config/zeroclick';
 
 export function agentCardHandler(_req: Request, res: Response): void {
   const walletAddress = process.env.WALLET_ADDRESS ?? '0xYOUR_WALLET_ADDRESS';
@@ -8,7 +9,7 @@ export function agentCardHandler(_req: Request, res: Response): void {
   const card = {
     name: 'AiScale Agent Services',
     description:
-      'The marketplace where AI agents buy data, intelligence, and skills. Pay-per-request via x402 micropayments in USDC on Base L2. No API keys, no subscriptions, no accounts — just send a request and pay per call. Endpoints include real-time sentiment analysis, company and contact enrichment, news summarization, web data extraction, contract analysis, code review, and deep research synthesis.',
+      'The marketplace where AI agents buy data, intelligence, and skills. Pay-per-request via dual rails: ZeroClick storefront (https://pay.agents.aiscale.pro — Pay-as-you-go & Prepaid credits, no crypto wallet required) or x402 micropayments in USDC on Base L2. Endpoints include real-time sentiment analysis, company and contact enrichment, news summarization, web data extraction, B2B prospect/competitor dossiers, discounted workflow bundles, contract analysis, code review, and deep research synthesis.',
     url: `${process.env.AGENT_URL ?? 'https://agents.aiscale.pro'}/a2a`,
     version: '1.0.0',
     documentationUrl: `${process.env.AGENT_URL ?? 'https://agents.aiscale.pro'}/docs`,
@@ -208,8 +209,16 @@ export function agentCardHandler(_req: Request, res: Response): void {
         description:
           'All endpoints are gated by x402 micropayments. Send a request without payment to receive a 402 response with pricing details. Include an X-PAYMENT header with a valid USDC payment proof on Base L2 to access the service. No API keys or accounts required.',
       },
+      zeroclick: {
+        type: 'apiKey',
+        in: 'header',
+        name: 'zc-signature',
+        description:
+          'ZeroClick agentic commerce storefront (https://pay.agents.aiscale.pro). Agents pay via Pay-as-you-go or Prepaid credits without a crypto wallet; ZeroClick signs forwarded requests with zc-signature and AiScale reports synchronous usage via zc-usage on 2xx responses only.',
+      },
     },
-    security: ['x402'],
+    security: ['x402', 'zeroclick'],
+    _zeroclick_quickstart: ZEROCLICK_QUICKSTART_GUIDE,
     _x402_payment_info: {
       _comment: 'Non-standard metadata to help agents understand payment details upfront',
       network: isMainnet() ? 'base-mainnet' : 'base-sepolia',

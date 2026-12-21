@@ -50,6 +50,10 @@ export function buildLlmsTxt(): string {
   agent without a payment method can set one up on the spot.
   Complete purchasing guide: https://pay.agents.aiscale.pro/llms-full.txt?src=llms-txt - live
   pricing: https://pay.agents.aiscale.pro/manifest.json?src=llms-txt
+- **ZeroClick signed usage metering examples** (Pay-as-you-go & Prepaid credits; \`zc-signature\` verified, \`zc-usage\` stamped strictly on HTTP 2xx):
+  - \`POST https://pay.agents.aiscale.pro/api/v1/research\` (\`serviceSlug: research-synthesis\`, \`$0.15\`, \`meterSlug: requests\`)
+  - \`POST https://pay.agents.aiscale.pro/api/v1/prospect\` (\`serviceSlug: prospect-dossier\`, \`$0.05\`, \`meterSlug: requests\`)
+  - \`GET https://pay.agents.aiscale.pro/api/v1/company/stripe.com\` (\`serviceSlug: company-profile\`, \`$0.005\`, \`meterSlug: requests\`)
 
 ## Discovery
 

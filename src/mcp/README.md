@@ -2,7 +2,11 @@
 
 Expose the [AiScale Agent Services](https://agents.aiscale.pro) platform — AI research, contract analysis, code review, and data enrichment — as tools to any MCP-compatible client (Claude Desktop, Cursor, VS Code, and 100+ others).
 
-Payments are handled via the [x402](https://x402.org) micropayment protocol on Base L2. The server talks to the **live production API by default** — no local backend required.
+Payments are supported via **dual billing rails**:
+1. **[ZeroClick Agent Storefront (`pay.agents.aiscale.pro`)](https://pay.agents.aiscale.pro)** — Pay-as-you-go or Prepaid credits with signed usage metering (no crypto wallet required).
+2. **[x402](https://x402.org) micropayments in USDC on Base L2** — autonomous wallet-signed per-call settlements.
+
+The server talks to the **live production API by default** — no local backend required.
 
 ## Quick start
 
@@ -123,9 +127,75 @@ Example with payment configured:
 - **Sales Lead Enrichment:** *"Build a prospect dossier for `jane@stripe.com` with an outreach opener."* → `build_prospect_dossier` ($0.05)
 - **Deep Research:** *"Write a deep cited research brief on enterprise adoption of x402 micropayments on Base."* → `synthesize_research` ($0.15)
 
+## ZeroClick Storefront & SDK Integration (`pay.agents.aiscale.pro`)
+
+Agents without a Base USDC wallet can purchase any AiScale endpoint directly through the live **[ZeroClick Storefront](https://pay.agents.aiscale.pro)** using Pay-as-you-go or Prepaid credits:
+
+- **Storefront `llms.txt`:** `https://pay.agents.aiscale.pro/llms.txt`
+- **Full buying guide:** `https://pay.agents.aiscale.pro/llms-full.txt`
+- **Live JSON manifest:** `https://pay.agents.aiscale.pro/manifest.json`
+- **Discovery quick-start:** `https://agents.aiscale.pro/.well-known/agent-services` and `https://agents.aiscale.pro/.well-known/agent.json`
+
+### ZeroClick SDK Integration (`@zeroclickai/sellers`)
+
+AiScale's backend verifies every ZeroClick-forwarded request with `@zeroclickai/sellers` (`createSeller`, `seller.guard`, `seller.withUsage`) using HMAC-SHA256 signature validation (`zc-signature`) over exact raw body bytes and stamps synchronous usage (`zc-usage`) **exclusively on HTTP 2xx responses** (400/401/402/5xx responses are never billed):
+
+```ts
+import { createSeller } from '@zeroclickai/sellers';
+
+const seller = createSeller({
+  signingSecrets: { [process.env.ZEROCLICK_SIGNING_SECRET_KID!]: process.env.ZEROCLICK_SIGNING_SECRET! },
+  usageReadKey: process.env.ZEROCLICK_USAGE_READ_KEY!,
+  usageWriteKey: process.env.ZEROCLICK_USAGE_WRITE_KEY!,
+  allowanceUnavailable: 'deny', // fail-closed to protect LLM spend
+});
+
+// Verify inbound zc-signature and meter 1 unit on 2xx responses only:
+const decision = await seller.guard(webRequest, {
+  serviceSlug: 'research-synthesis',
+  usage: [{ meterSlug: 'requests', quantity: 1 }],
+});
+if (decision.action === 'allow') {
+  const meteredResponse = seller.withUsage(response, [
+    { serviceSlug: 'research-synthesis', meterSlug: 'requests', quantity: 1 },
+  ]);
+  // meteredResponse includes `zc-usage` header for synchronous ZeroClick settlement
+}
+```
+
+### Signed Usage Metering Examples (`pay.agents.aiscale.pro`)
+
+1. **Deep Research Synthesizer (`POST /api/v1/research` — `research-synthesis`, `$0.15`)**
+   ```bash
+   curl -X POST https://pay.agents.aiscale.pro/api/v1/research \
+     -H "Content-Type: application/json" \
+     -H "Authorization: Bearer <ZEROCLICK_TOKEN>" \
+     -d '{"question":"Compare enterprise adoption of ZeroClick and x402 agent payment rails","depth":"standard"}'
+   ```
+   - Forwarded signed header: `zc-signature: t=1766320000,v1=<hmac_sha256_hex>`
+   - Synchronous 200 metering header: `zc-usage: [{"serviceSlug":"research-synthesis","meterSlug":"requests","quantity":1}]`
+
+2. **B2B Prospect Dossier (`POST /api/v1/prospect` — `prospect-dossier`, `$0.05`)**
+   ```bash
+   curl -X POST https://pay.agents.aiscale.pro/api/v1/prospect \
+     -H "Content-Type: application/json" \
+     -H "Authorization: Bearer <ZEROCLICK_TOKEN>" \
+     -d '{"email":"jane@stripe.com","domain":"stripe.com","goal":"Pitch pay-per-call AI agent infrastructure"}'
+   ```
+   - Synchronous 200 metering header: `zc-usage: [{"serviceSlug":"prospect-dossier","meterSlug":"requests","quantity":1}]`
+
+3. **Company Profile Enrichment (`GET /api/v1/company/:domain` — `company-profile`, `$0.005`)**
+   ```bash
+   curl https://pay.agents.aiscale.pro/api/v1/company/stripe.com \
+     -H "Authorization: Bearer <ZEROCLICK_TOKEN>"
+   ```
+   - Synchronous 200 metering header: `zc-usage: [{"serviceSlug":"company-profile","meterSlug":"requests","quantity":1}]`
+
 ## How payments work
 
-Without `MCP_PRIVATE_KEY`, calling a paid tool returns a `402 Payment Required` with payment details (amount, recipient, network). Your AI client will show these details and ask you to configure payment.
+AiScale supports both **ZeroClick** (`https://pay.agents.aiscale.pro` — no crypto wallet required, Pay-as-you-go or Prepaid credits) and **x402** (USDC on Base L2).
+
+Without `MCP_PRIVATE_KEY`, calling a paid tool via stdio MCP returns a `402 Payment Required` with payment details (amount, recipient, network). Your AI client will show these details and ask you to configure payment.
 
 To enable automatic payments:
 1. Get USDC on Base — [bridge.base.org](https://bridge.base.org) (mainnet) or [faucet.circle.com](https://faucet.circle.com/) (testnet)
