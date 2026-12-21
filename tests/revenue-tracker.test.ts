@@ -143,6 +143,21 @@ describe('revenueTrackerHook', () => {
     );
   });
 
+  it('attaches settledPayerAddress onto the Express request for downstream retention triggers', async () => {
+    const fakeReq: Record<string, unknown> = {};
+    const ctx = makeCtx({
+      transportContext: {
+        request: {
+          method: 'GET',
+          path: '/api/v1/enrich/email/jane@stripe.com',
+          adapter: { req: fakeReq },
+        },
+      },
+    });
+    await revenueTrackerHook(ctx);
+    expect(fakeReq.settledPayerAddress).toBe('0xabcdef0123456789abcdef0123456789abcdef01');
+  });
+
   it('releases within the DB write timeout when writes hang', async () => {
     vi.mocked(insertTransaction).mockImplementationOnce(() => new Promise(() => {}));
     vi.mocked(upsertDailyRevenue).mockImplementationOnce(() => new Promise(() => {}));

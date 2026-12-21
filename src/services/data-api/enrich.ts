@@ -5,6 +5,7 @@ import { recordProviderCall } from '../../utils/provider-telemetry';
 import { normalizeEmailEnrichment } from '../../utils/schema-guards';
 import { logger } from '../../middleware/logger';
 import { PRICING, microToUSD } from '../../config/pricing';
+import { extractBusinessDomain } from '../../utils/email-domain';
 
 const CACHE_TTL = 604800; // 7 days — minimizes paid contact API lookups
 
@@ -45,22 +46,39 @@ export async function enrichHandler(req: Request, res: Response): Promise<void> 
 
   try {
     const result = await getEmailEnrichmentData(email);
+    const businessDomain = extractBusinessDomain(email);
+    const bundlePrice = `$${microToUSD(PRICING.BUNDLE_PROSPECT_ENRICH)}`;
+    const bundleExampleBody = businessDomain
+      ? { emails: [email], domain: businessDomain }
+      : { emails: [email] };
+    const bundleDescription = businessDomain
+      ? `BEST NEXT STEP for ${email}: Bundle up to 5 email enrichments at ${businessDomain} + full B2B prospect dossier (company profile, recent news, pain points & outreach opener) for ${bundlePrice} (save up to 38%).`
+      : `BEST NEXT STEP for ${email}: Bundle up to 5 email enrichments + full B2B prospect dossier (company profile, recent news, pain points & outreach opener) for ${bundlePrice} (save up to 38%).`;
+
     res.json({
       ...result,
+      recommendedBundle: {
+        endpoint: 'POST /api/v1/bundle/prospect-enrich',
+        mcpTool: 'run_prospect_enrich_bundle',
+        priceUSDC: bundlePrice,
+        maxSavingsPct: 38,
+        description: bundleDescription,
+        exampleBody: bundleExampleBody,
+      },
       suggestedNext: [
         {
           endpoint: 'POST /api/v1/bundle/prospect-enrich',
           mcpTool: 'run_prospect_enrich_bundle',
-          priceUSDC: `$${microToUSD(PRICING.BUNDLE_PROSPECT_ENRICH)}`,
-          description: `Enrich up to 5 emails + build a full B2B prospect dossier (company profile, recent news, pain points & outreach opener) in one discounted bundle (save up to 38%).`,
-          exampleBody: { emails: [email] },
+          priceUSDC: bundlePrice,
+          description: bundleDescription,
+          exampleBody: bundleExampleBody,
         },
         {
           endpoint: 'POST /api/v1/prospect',
           mcpTool: 'build_prospect_dossier',
           priceUSDC: `$${microToUSD(PRICING.PROSPECT)}`,
           description: `Generate a complete B2B prospect dossier with company firmographics, news, personalization hooks, and a ready-to-send opener for ${email}.`,
-          exampleBody: { email },
+          exampleBody: businessDomain ? { email, domain: businessDomain } : { email },
         },
       ],
     });

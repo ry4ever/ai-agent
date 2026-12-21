@@ -5,6 +5,7 @@ import { insertTransaction, upsertDailyRevenue } from '../db/queries';
 import { paymentLogger, logger } from '../middleware/logger';
 import { routeConfigs } from '../config/x402-bazaar-config';
 import { readCostBreakdown } from '../utils/cost-tracker';
+import type { RetentionRequest } from '../middleware/retention-triggers';
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 
@@ -69,6 +70,13 @@ export const revenueTrackerHook: AfterSettleHook = async (ctx: SettleResultConte
     | { authorization?: { from?: string } }
     | undefined;
   const agentAddress = (ctx.result.payer ?? payload?.authorization?.from ?? ZERO_ADDRESS).toLowerCase();
+
+  // Attach verified on-chain payer to the Express request so retentionTriggersHeader
+  // can reliably issue Variant A/B retention credits and X-Retention-Offer headers
+  // even when payment headers use opaque or non-standard encodings.
+  if (expressReq && agentAddress !== ZERO_ADDRESS) {
+    (expressReq as RetentionRequest).settledPayerAddress = agentAddress;
+  }
 
   const txHash = (ctx.result.transaction || deriveTxHashFallback(transport?.request?.paymentHeader)).toLowerCase();
 

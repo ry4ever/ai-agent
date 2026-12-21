@@ -46,7 +46,7 @@ export function openapiHandler(_req: Request, res: Response): void {
               },
               'X-Retention-Offer': {
                 description:
-                  'Automated retention trigger payload: first-call agents receive a single-use signed trial credit (redeemable via X-Retention-Credit on entry data APIs up to $0.008); repeat agents receive bundle discount offers.',
+                  'Automated retention trigger payload: first-call agents receive a single-use signed trial credit under experiment single_call_exit_v1 (Variant A: $0.008/7d vs Variant B: $0.02/3d, redeemable via X-Retention-Credit) plus direct bundle upgrade prompts (e.g. POST /api/v1/bundle/prospect-enrich); repeat agents receive bundle discount offers.',
                 schema: { type: 'string' },
               },
               'X-Retention-Experiment': {
@@ -56,7 +56,21 @@ export function openapiHandler(_req: Request, res: Response): void {
               },
               'X-X402-Discount': {
                 description:
-                  'Machine-readable returning-session trial credit or repeat-tier bundle discount metadata.',
+                  'Machine-readable returning-session trial credit, bundle-shift discount, or repeat-tier bundle discount metadata.',
+                schema: { type: 'string' },
+              },
+              'X-Bundle-Discount-Token': {
+                description:
+                  'Single-use HMAC-signed 25%-off intro discount token minted for first-time callers shifting into POST /api/v1/bundle/prospect-enrich ($0.0375) or POST /api/v1/bundle/recon ($0.09). Pass via the X-Bundle-Discount request header.',
+                schema: { type: 'string' },
+              },
+              'X-Bundle-Discount-Status': {
+                description:
+                  'Validation/redemption status when an X-Bundle-Discount token is presented (eligible, redeemed, expired, already_used, invalid_signature, agent_mismatch, route_not_eligible).',
+                schema: { type: 'string' },
+              },
+              'X-Bundle-Discount-Applied': {
+                description: 'Present ("true") when a first-time bundle-shift discount token was redeemed on a 2xx bundle response.',
                 schema: { type: 'string' },
               },
               'X-Cache': {

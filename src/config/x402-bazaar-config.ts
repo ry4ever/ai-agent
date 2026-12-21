@@ -119,8 +119,8 @@ export const routeConfigs: Record<string, RouteConfig> = {
   'GET /api/v1/sentiment/:ticker': buildRouteConfig({
     pricingKey: 'SENTIMENT',
     description:
-      'AiScale Sentiment: Real-time sentiment analysis for a stock/crypto ticker (-1 bearish to +1 bullish, label, volume, sources). ' +
-      'Workflow prompt template: "Screen NVDA via GET /api/v1/sentiment/NVDA, enrich issuer via GET /api/v1/company/nvidia.com, then build a full brief with GET /api/v1/ticker-brief/NVDA."',
+      'AiScale Financial Sentiment Tracker ($0.002/call): Real-time market sentiment analysis for any stock, ETF, or crypto ticker (-1 bearish to +1 bullish, label, volume, sources) powered by Alpha Vantage with commercial-safe Finviz, Yahoo Finance RSS, and Google News RSS fallbacks. ' +
+      'Workflow prompt template: "Track watchlist sentiment via GET /api/v1/sentiment/NVDA ($0.002), enrich issuer via GET /api/v1/company/nvidia.com, then escalate top movers directly to GET /api/v1/ticker-brief/NVDA ($0.02)."',
     input: {
       method: 'GET',
       resource: '/api/v1/sentiment/:ticker',

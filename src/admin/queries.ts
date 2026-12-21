@@ -241,7 +241,7 @@ function recommendedTriggerForEndpoint(endpoint: string): string {
     case '/api/v1/extract':
       return 'Auto 1st-call trial credit + sub-50ms URL cache + /api/v1/competitor ($0.10)';
     case '/api/v1/enrich/email':
-      return 'Auto 1st-call trial credit + /api/v1/bundle/prospect-enrich ($0.05, 38% off)';
+      return 'Auto Variant A ($0.008/7d) & B ($0.02/3d) credit + X-Retention-Offer -> /api/v1/bundle/prospect-enrich ($0.05, 38% off)';
     case '/api/v1/news/summary':
       return 'Auto 1st-call trial credit + /api/v1/ticker-brief ($0.02)';
     default:

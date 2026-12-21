@@ -99,7 +99,17 @@ async function handleResponse(res: Response): Promise<unknown> {
     try { data = JSON.parse(text); } catch { /* keep as text */ }
     throw { status: res.status, data, message: `HTTP ${res.status}` };
   }
-  return res.json();
+  const body: unknown = await res.json();
+  const offerHeader = res.headers.get('x-retention-offer');
+  if (offerHeader && body && typeof body === 'object' && !Array.isArray(body)) {
+    try {
+      const retentionOffer: unknown = JSON.parse(offerHeader);
+      return { ...(body as Record<string, unknown>), retentionOffer };
+    } catch {
+      // Ignore unparseable header and return base JSON payload
+    }
+  }
+  return body;
 }
 
 

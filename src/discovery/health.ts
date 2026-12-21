@@ -5,6 +5,7 @@ import { getRedisClient } from '../utils/redis';
 import { getCacheStats } from '../utils/cache';
 import { getProviderTelemetrySummary } from '../utils/provider-telemetry';
 import { getRetentionTelemetry } from '../middleware/retention-triggers';
+import { getSentimentProviderStatus } from '../services/data-api/sentiment';
 import { logger } from '../middleware/logger';
 import { getNetworkLabel } from '../config/network';
 
@@ -31,6 +32,7 @@ export async function healthHandler(_req: Request, res: Response): Promise<void>
     network: getNetworkLabel(),
     cache: getCacheStats(),
     providers: getProviderTelemetrySummary(),
+    sentimentProviders: getSentimentProviderStatus(),
     retention: getRetentionTelemetry(),
     checks,
     timestamp: new Date().toISOString(),

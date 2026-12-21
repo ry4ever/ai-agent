@@ -35,7 +35,7 @@ export const MCP_WORKFLOW_PROMPTS: WorkflowPromptTemplate[] = [
   {
     name: 'market_sentiment_to_ticker_brief',
     description:
-      'Chain real-time sentiment (/api/v1/sentiment), company enrichment (/api/v1/company), composite ticker brief (/api/v1/ticker-brief), and deep research (/api/v1/research) into a complete equity/crypto diligence report.',
+      'Financial sentiment tracking workflow: screen real-time ticker sentiment via /api/v1/sentiment ($0.002), escalate into composite /api/v1/ticker-brief ($0.02) for headlines, catalysts & risks, enrich issuer firmographics (/api/v1/company), and optionally run deep research (/api/v1/research).',
     endpoints: [
       'GET /api/v1/sentiment/:ticker',
       'GET /api/v1/ticker-brief/:ticker',
@@ -43,20 +43,48 @@ export const MCP_WORKFLOW_PROMPTS: WorkflowPromptTemplate[] = [
       'POST /api/v1/research',
     ],
     arguments: [
-      { name: 'ticker', description: 'Stock or crypto ticker symbol (e.g. NVDA, AAPL, TSLA)', required: true },
+      { name: 'ticker', description: 'Stock or crypto ticker symbol (e.g. NVDA, AAPL, TSLA, BTC)', required: true },
       { name: 'domain', description: 'Optional issuer website domain for firmographic enrichment (e.g. nvidia.com)', required: false },
     ],
     buildMessage: (args) => {
       const ticker = (args.ticker || 'NVDA').toUpperCase();
       const domain = args.domain?.trim();
       return [
-        `Build a complete investment & market intelligence briefing for ${ticker} by chaining AiScale endpoints:`,
-        `1. Call get_ticker_brief({ ticker: "${ticker}" }) (or get_sentiment({ ticker: "${ticker}" }) first for bare numeric screening) to capture live sentiment, news headlines, catalysts, and risks.`,
+        `Run a financial sentiment tracking & market intelligence briefing for ${ticker} by chaining AiScale endpoints:`,
+        `1. Start with get_sentiment({ ticker: "${ticker}" }) ($0.002 — ultra-low-cost real-time sentiment score -1..+1, label, and headline volume) to establish the baseline sentiment signal.`,
+        `2. Immediately chain into get_ticker_brief({ ticker: "${ticker}" }) ($0.02) to unpack the news headlines, bullish catalysts, downside risks, and executive summary behind the sentiment reading.`,
         domain
-          ? `2. Call get_company_profile({ domain: "${domain}" }) to enrich company fundamentals, tech stack, and social channels.`
-          : `2. Identify the company domain from the headlines and call get_company_profile to enrich firmographics and tech stack.`,
-        `3. Call synthesize_research({ question: "What are the primary 12-month growth catalysts and downside risks for ${ticker}?", depth: "standard" }) for a cited multi-source thesis.`,
-        `Synthesize all outputs into an executive memo with signal, catalysts, risks, and source citations.`,
+          ? `3. Call get_company_profile({ domain: "${domain}" }) to enrich company fundamentals, tech stack, and social channels.`
+          : `3. Identify the issuer domain from the brief and call get_company_profile to enrich firmographics and tech stack.`,
+        `4. For high-conviction moves (|score| >= 0.3), call synthesize_research({ question: "What are the primary 12-month growth catalysts and downside risks for ${ticker}?", depth: "standard" }) for a cited multi-source thesis.`,
+        `Synthesize all outputs into an executive memo with sentiment score, signal, catalysts, risks, and source citations.`,
+      ].join('\n');
+    },
+  },
+  {
+    name: 'watchlist_sentiment_tracking',
+    description:
+      'Low-cost financial sentiment tracking across a stock, ETF, or crypto watchlist: poll GET /api/v1/sentiment/:ticker ($0.002/ticker) to rank bullish/bearish momentum, then escalate top movers directly into GET /api/v1/ticker-brief/:ticker ($0.02).',
+    endpoints: [
+      'GET /api/v1/sentiment/:ticker',
+      'GET /api/v1/ticker-brief/:ticker',
+    ],
+    arguments: [
+      { name: 'tickers', description: 'Comma-separated stock/ETF/crypto tickers (e.g. NVDA,AAPL,TSLA,BTC)', required: true },
+      { name: 'threshold', description: 'Optional |score| escalation threshold for get_ticker_brief (default: 0.25)', required: false },
+    ],
+    buildMessage: (args) => {
+      const tickers = (args.tickers || 'NVDA,AAPL,TSLA,BTC')
+        .split(',')
+        .map((t) => t.trim().toUpperCase())
+        .filter(Boolean);
+      const threshold = args.threshold?.trim() || '0.25';
+      return [
+        `Execute a low-cost financial sentiment tracking scan across watchlist [${tickers.join(', ')}]:`,
+        `1. Call get_sentiment({ ticker }) ($0.002 each, sub-50ms when cached) for every ticker in [${tickers.join(', ')}].`,
+        `2. Rank the watchlist from most bullish to most bearish using score (-1 to +1), label, and mention volume.`,
+        `3. For every mover with |score| >= ${threshold} (or the #1 highest-conviction ticker), chain directly into get_ticker_brief({ ticker }) ($0.02) to retrieve top headlines, bullish catalysts, and downside risks.`,
+        `Return a concise watchlist sentiment table followed by deep ticker-brief summaries for escalated movers.`,
       ].join('\n');
     },
   },
@@ -185,6 +213,12 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
       when: 'Deep-dive into a specific catalyst, macro risk, or earnings thesis surfaced in the brief.',
     },
     {
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'Run full issuer + competitor reconnaissance (up to 5 contacts + prospect dossier + competitor SWOT) for $0.12 (save up to 33%; $0.09 with first-time X-Bundle-Discount).',
+    },
+    {
       tool: 'build_competitor_dossier',
       endpoint: 'POST /api/v1/competitor',
       priceUSDC: '$0.10',
@@ -196,7 +230,13 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
       tool: 'run_account_recon_bundle',
       endpoint: 'POST /api/v1/bundle/recon',
       priceUSDC: '$0.12',
-      when: 'Bundle multi-contact enrichment, prospect intel, and a competitor battlecard in one discounted call (save up to 33%).',
+      when: 'BEST NEXT STEP: Bundle multi-contact enrichment, prospect intel, and a competitor battlecard in one discounted call for $0.12 (save up to 33% vs $0.148-$0.180 standalone; $0.09 with first-time X-Bundle-Discount).',
+    },
+    {
+      tool: 'run_prospect_enrich_bundle',
+      endpoint: 'POST /api/v1/bundle/prospect-enrich',
+      priceUSDC: '$0.05',
+      when: 'Enrich up to 5 additional buyer emails + full prospect dossier in one discounted call for $0.05 (save up to 38%; $0.0375 with first-time X-Bundle-Discount).',
     },
     {
       tool: 'build_competitor_dossier',
@@ -284,7 +324,13 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
       tool: 'get_ticker_brief',
       endpoint: 'GET /api/v1/ticker-brief/:ticker',
       priceUSDC: '$0.02',
-      when: 'Upgrade to a full ticker briefing with summarized news, bullish catalysts, and risks.',
+      when: 'BEST NEXT STEP: Escalate from $0.002 sentiment screening to a full ticker briefing with summarized news headlines, bullish catalysts, risks, and executive summary ($0.02 — redeemable free with Variant B trial credit).',
+    },
+    {
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'Run full issuer + competitor reconnaissance (prospect intel, up to 5 contacts, SWOT battlecard) for $0.12 (save up to 33%; $0.09 with first-time X-Bundle-Discount).',
     },
     {
       tool: 'synthesize_research',
@@ -318,7 +364,7 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
       tool: 'run_prospect_enrich_bundle',
       endpoint: 'POST /api/v1/bundle/prospect-enrich',
       priceUSDC: '$0.05',
-      when: 'Bundle up to 5 email enrichments with a full B2B prospect dossier (company profile, news, outreach opener) at up to 38% off.',
+      when: 'BEST NEXT STEP: Directly bundle up to 5 email enrichments with a full B2B prospect dossier (company profile, recent news, pain points & outreach opener) for $0.05 (save up to 38%).',
     },
     {
       tool: 'run_account_recon_bundle',
@@ -344,7 +390,13 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
       tool: 'run_account_recon_bundle',
       endpoint: 'POST /api/v1/bundle/recon',
       priceUSDC: '$0.12',
-      when: 'Turn company news into a full prospect + contact + competitor reconnaissance bundle (save up to 33%).',
+      when: 'Turn company news into a full prospect + up to 5 email enrichments + competitor reconnaissance bundle for $0.12 (save up to 33%; $0.09 with first-time X-Bundle-Discount).',
+    },
+    {
+      tool: 'run_prospect_enrich_bundle',
+      endpoint: 'POST /api/v1/bundle/prospect-enrich',
+      priceUSDC: '$0.05',
+      when: 'Enrich up to 5 buyer emails + build a tailored B2B prospect dossier for $0.05 (save up to 38%; $0.0375 with first-time X-Bundle-Discount).',
     },
     {
       tool: 'synthesize_research',
@@ -355,16 +407,22 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
   ],
   extract_structured_data: [
     {
+      tool: 'run_account_recon_bundle',
+      endpoint: 'POST /api/v1/bundle/recon',
+      priceUSDC: '$0.12',
+      when: 'BEST NEXT STEP: Combine web pricing extraction, competitor SWOT battlecard, prospect dossier, and up to 5 email enrichments in one discounted bundle for $0.12 (save up to 33% vs $0.148-$0.180 standalone; $0.09 with first-time X-Bundle-Discount).',
+    },
+    {
+      tool: 'run_prospect_enrich_bundle',
+      endpoint: 'POST /api/v1/bundle/prospect-enrich',
+      priceUSDC: '$0.05',
+      when: 'Bundle up to 5 email enrichments + B2B prospect dossier for $0.05 (save up to 38%; $0.0375 with first-time X-Bundle-Discount).',
+    },
+    {
       tool: 'build_competitor_dossier',
       endpoint: 'POST /api/v1/competitor',
       priceUSDC: '$0.10',
       when: 'Synthesize extracted pricing/product facts with company intel and news into a battlecard.',
-    },
-    {
-      tool: 'run_account_recon_bundle',
-      endpoint: 'POST /api/v1/bundle/recon',
-      priceUSDC: '$0.12',
-      when: 'Combine web pricing extraction, competitor SWOT, prospect dossier, and email enrichment in one discounted bundle.',
     },
   ],
   list_services: [
@@ -404,10 +462,10 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'run_account_recon_bundle',
     description:
-      'BEST-VALUE DISCOUNTED BUNDLE (save up to 33%): Full B2B account reconnaissance in a single paid call — combines multi-contact email enrichment (up to 5 contacts), B2B prospect dossier (company profile, news, pain points, outreach opener), AND a live Competitor Intelligence Dossier (pricing page extraction, SWOT analysis, battlecard talking points) with unified reconSummary and savings breakdown. ' +
-      'Prefer this over chaining separate enrich_email + build_prospect_dossier + build_competitor_dossier calls ($0.148-$0.180 standalone) whenever qualifying an enterprise account, preparing a deal strategy, or running full sales reconnaissance. ' +
-      'Costs $0.12 USDC per bundle.',
-    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Account Reconnaissance Bundle (Discounted)' },
+      'BEST-VALUE DISCOUNTED BUNDLE — SAVE UP TO 33% ($0.12 vs $0.148-$0.180 standalone; extra 25% off -> $0.09 with first-time X-Bundle-Discount token): Full B2B account reconnaissance in a single paid call — combines multi-contact email enrichment (up to 5 contacts), B2B prospect dossier (company profile, news, pain points, outreach opener), AND a live Competitor Intelligence Dossier (pricing page extraction, SWOT analysis, battlecard talking points) with unified reconSummary and savings breakdown. ' +
+      'Prefer this over chaining separate enrich_email ($0.008 x 5 = $0.04) + build_prospect_dossier ($0.04) + build_competitor_dossier ($0.10) calls whenever qualifying an enterprise account, preparing a deal strategy, or running full sales reconnaissance. ' +
+      'Costs $0.12 USDC per bundle ($0.09 with first-time caller X-Bundle-Discount header).',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Account Reconnaissance Bundle (Save up to 33%)' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.run_account_recon_bundle },
     inputSchema: {
       type: 'object' as const,
@@ -447,10 +505,10 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'run_prospect_enrich_bundle',
     description:
-      'DISCOUNTED PACKAGE BUNDLE (save up to 38%): Combines multi-contact email enrichment (up to 5 contacts in parallel) with a complete B2B prospect dossier (company firmographics, tech stack, recent news, pain points, personalization hooks, and ready-to-send outreach opener) in a single paid call. ' +
-      'Prefer this over chaining separate enrich_email ($0.008 each) + build_prospect_dossier ($0.04) calls (up to $0.080 standalone) whenever enriching multiple stakeholders at a target account or preparing outbound campaigns. ' +
-      'Costs $0.05 USDC per bundle.',
-    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Prospect + Email Enrichment Bundle (Discounted)' },
+      'DISCOUNTED PACKAGE BUNDLE — SAVE UP TO 38% ($0.05 vs $0.048-$0.080 standalone; extra 25% off -> $0.0375 with first-time X-Bundle-Discount token): Combines multi-contact email enrichment (up to 5 contacts in parallel) with a complete B2B prospect dossier (company firmographics, tech stack, recent news, pain points, personalization hooks, and ready-to-send outreach opener) in a single paid call. ' +
+      'Prefer this over chaining separate enrich_email ($0.008 x 5 = $0.04) + build_prospect_dossier ($0.04) calls whenever enriching multiple stakeholders at a target account or preparing outbound campaigns. ' +
+      'Costs $0.05 USDC per bundle ($0.0375 with first-time caller X-Bundle-Discount header).',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Prospect + Email Enrichment Bundle (Save up to 38%)' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.run_prospect_enrich_bundle },
     inputSchema: {
       type: 'object' as const,
@@ -480,10 +538,14 @@ export const MCP_TOOLS: Tool[] = [
     name: 'get_ticker_brief',
     description:
       'RECOMMENDED one-shot market intelligence brief for a stock, ETF, or crypto ticker: combines real-time sentiment scoring, top summarized news headlines, key bullish catalysts, risks, and a concise executive summary in a single call. ' +
-      'Prefer this over chaining separate get_sentiment + get_news_summary calls whenever the user asks for a stock/ticker update, pre-trade briefing, or "give me the latest on NVDA/AAPL/TSLA". ' +
+      'Prefer this when you need a complete single-ticker briefing ("give me the latest on NVDA/AAPL/TSLA"), or chain into this right after low-cost $0.002 get_sentiment watchlist screening for top movers. ' +
       'Deterministic JSON schema (ticker, signal, sentiment, executiveSummary, catalysts, risks, headlines). Costs $0.02 USDC per call.',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Composite Ticker Market Brief' },
-    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.get_ticker_brief },
+    _meta: {
+      nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.get_ticker_brief,
+      category: 'financial_sentiment_tracking',
+      workflowPrompts: ['market_sentiment_to_ticker_brief', 'watchlist_sentiment_tracking'],
+    },
     inputSchema: {
       type: 'object' as const,
       additionalProperties: false,
@@ -669,12 +731,18 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'get_sentiment',
     description:
-      'Fast, sub-cent market sentiment score for a stock, crypto, or ETF ticker aggregated from live news and social mentions. ' +
-      'Returns deterministic JSON: score (-1 bearish to +1 bullish), label (bearish|neutral|bullish), volume, sources, and cachedAt. ' +
-      'Call for lightweight watchlist screening, trading-bot triggers, or numeric sentiment checks; chain into get_ticker_brief ($0.02) for catalysts & risks or synthesize_research ($0.15) for deep fundamental thesis. ' +
-      'Costs $0.002 USDC per call (sub-50ms when cached; eligible for returning-agent trial credit).',
-    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Ticker Sentiment Score' },
-    _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.get_sentiment },
+      'LOWEST-COST FINANCIAL SENTIMENT TRACKER ($0.002 USDC/call — 10x cheaper than full briefings): Real-time market sentiment score for any stock, ETF, or crypto ticker aggregated from Alpha Vantage and commercial-safe live news fallbacks (Finviz, Yahoo Finance RSS, Google News RSS). ' +
+      'Returns deterministic JSON: score (-1 bearish to +1 bullish), label (bearish|neutral|bullish), volume, sources, cachedAt, plus direct suggestedNext chaining into GET /api/v1/ticker-brief/:ticker. ' +
+      'Call whenever tracking financial sentiment, polling a multi-ticker watchlist (NVDA, AAPL, TSLA, BTC, SPY), monitoring bullish/bearish momentum, building trading-bot signals, or answering "what is market sentiment on X?" — then chain high-signal movers directly into get_ticker_brief ($0.02) for catalysts & risks or synthesize_research ($0.15) for a deep thesis. ' +
+      'Costs $0.002 USDC per call (sub-50ms when cached; eligible for Variant A/B returning-agent trial credits).',
+    annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Financial Market Sentiment Tracker ($0.002)' },
+    _meta: {
+      category: 'financial_sentiment_tracking',
+      priceUSDC: '$0.002',
+      chainingTarget: 'GET /api/v1/ticker-brief/:ticker',
+      workflowPrompts: ['watchlist_sentiment_tracking', 'market_sentiment_to_ticker_brief'],
+      nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.get_sentiment,
+    },
     inputSchema: {
       type: 'object' as const,
       additionalProperties: false,
@@ -719,8 +787,8 @@ export const MCP_TOOLS: Tool[] = [
     name: 'enrich_email',
     description:
       'Contact enrichment from any email address: returns deterministic JSON with firstName, lastName, fullName, company, role/title, linkedinUrl, and confidence (0-100). ' +
-      'Call to identify an inbound signup, verify a sender role, or enrich a single CRM contact; for 2-5 contacts + company intel + outreach opener prefer run_prospect_enrich_bundle ($0.05, save up to 38%). ' +
-      'Costs $0.008 USDC per call (cached 7d; eligible for returning-agent trial credit).',
+      'Call to identify an inbound signup, verify a sender role, or enrich a single CRM contact; upon completion, follow up with run_prospect_enrich_bundle (POST /api/v1/bundle/prospect-enrich, $0.05, save up to 38%) to enrich up to 5 contacts + generate a full B2B prospect dossier and outreach opener. ' +
+      'Costs $0.008 USDC per call (cached 7d; eligible for Variant A/B returning-agent trial credits).',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Email Contact Enrichment' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.enrich_email },
     inputSchema: {
@@ -766,7 +834,7 @@ export const MCP_TOOLS: Tool[] = [
     name: 'extract_structured_data',
     description:
       'Scrape and extract deterministic JSON from any public web page (or raw HTML): title, typed entities (name, type, value), factual bullets, parsed HTML tables, and wordCount. ' +
-      'Call when the user shares a URL and expects structured rows/objects, when pulling pricing/docs without writing a scraper, or before build_competitor_dossier ($0.10). ' +
+      'Call when the user shares a URL and expects structured rows/objects, or when pulling pricing/docs without writing a scraper; for full competitor SWOT + prospect dossier + up to 5 email enrichments, save up to 33% with run_account_recon_bundle ($0.12 vs $0.18 standalone; $0.09 with first-time X-Bundle-Discount). ' +
       'Costs $0.004 USDC per call (eligible for returning-agent trial credit).',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Structured Web Data Extractor' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.extract_structured_data },

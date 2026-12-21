@@ -12,6 +12,11 @@ import type { RouteConfig } from '@x402/core/server';
 import { FACILITATOR_URL } from '../config/network';
 import { revenueTrackerHook } from '../payments/revenue-tracker';
 import { ZEROCLICK_AGENT_CALLOUT, ZEROCLICK_HEAD_TAGS } from './zeroclick-site';
+import {
+  isBundleDiscountEligibleRoute,
+  resolveBundleShiftX402Price,
+} from './retention-triggers';
+import type { ZeroClickRouteKey } from '../config/zeroclick';
 
 // The CDP SDK's facilitator config needs a PKCS#8-formatted key. Previously
 // this module mutated `process.env.CDP_API_KEY_SECRET` at module load, which
@@ -114,16 +119,26 @@ export function getResourceServer(): x402ResourceServer {
 
 const CDP_FACILITATOR_URL = FACILITATOR_URL;
 
-function withFacilitatorUrl(configs: Record<string, RouteConfig>): Record<string, RouteConfig> {
+export function withFacilitatorUrl(configs: Record<string, RouteConfig>): Record<string, RouteConfig> {
   return Object.fromEntries(
     Object.entries(configs).map(([route, config]) => {
       const accepts = Array.isArray(config.accepts) ? config.accepts : [config.accepts];
+      const bundleDiscountEligible = isBundleDiscountEligibleRoute(route as ZeroClickRouteKey);
       return [route, {
         ...config,
-        accepts: accepts.map(opt => ({
-          ...opt,
-          extra: { ...opt.extra, facilitatorUrl: CDP_FACILITATOR_URL },
-        })),
+        accepts: accepts.map(opt => {
+          const basePrice = opt.price;
+          const resolvedPrice =
+            bundleDiscountEligible && typeof basePrice === 'string'
+              ? (ctx: Parameters<typeof resolveBundleShiftX402Price>[2]) =>
+                  resolveBundleShiftX402Price(route as ZeroClickRouteKey, basePrice, ctx)
+              : basePrice;
+          return {
+            ...opt,
+            price: resolvedPrice,
+            extra: { ...opt.extra, facilitatorUrl: CDP_FACILITATOR_URL },
+          };
+        }),
       }];
     }),
   );

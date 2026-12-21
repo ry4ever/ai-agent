@@ -76,10 +76,25 @@ describe('High-AOV composite discovery steering', () => {
     expect(reconIdx).toBeGreaterThan(bundleIdx);
     expect(reconIdx).toBeLessThan(compositeIdx);
     expect(txt).toContain(NEXT_RECOMMENDED_TOOLS_HEADER);
+    expect(txt).toContain('Save up to 38%');
+    expect(txt).toContain('Save up to 33%');
+    expect(txt).toContain('$0.0375');
+    expect(txt).toContain('$0.09');
+    expect(txt).toContain('X-Bundle-Discount-Token');
+    expect(txt).toContain('X-Bundle-Discount');
     expect(tickerBriefIdx).toBeGreaterThan(compositeIdx);
     expect(tickerBriefIdx).toBeLessThan(sentimentIdx);
     expect(prospectIdx).toBeLessThan(sentimentIdx);
     expect(competitorIdx).toBeLessThan(sentimentIdx);
+
+    const reconTool = MCP_TOOLS.find((t) => t.name === 'run_account_recon_bundle')!;
+    const prospectBundleTool = MCP_TOOLS.find((t) => t.name === 'run_prospect_enrich_bundle')!;
+    expect(reconTool.description).toContain('SAVE UP TO 33%');
+    expect(reconTool.description).toContain('$0.09');
+    expect(reconTool.description).toContain('X-Bundle-Discount');
+    expect(prospectBundleTool.description).toContain('SAVE UP TO 38%');
+    expect(prospectBundleTool.description).toContain('$0.0375');
+    expect(prospectBundleTool.description).toContain('X-Bundle-Discount');
   });
 
   it('aligns x402 Bazaar output examples with actual sub-agent and bundle handler JSON schemas', () => {
@@ -128,14 +143,36 @@ describe('High-AOV composite discovery steering', () => {
     expect(routeConfigs['POST /api/v1/analyze/contract'].description).toContain('/api/v1/research');
     expect(routeConfigs['POST /api/v1/research'].description).toContain('/api/v1/ticker-brief/');
 
-    expect(MCP_WORKFLOW_PROMPTS.length).toBeGreaterThanOrEqual(3);
+    expect(MCP_WORKFLOW_PROMPTS.length).toBeGreaterThanOrEqual(4);
     const rendered = renderWorkflowPrompt('market_sentiment_to_ticker_brief', {
       ticker: 'NVDA',
       domain: 'nvidia.com',
     });
+    expect(rendered?.messages[0].content.text).toContain('get_sentiment');
     expect(rendered?.messages[0].content.text).toContain('get_ticker_brief');
     expect(rendered?.messages[0].content.text).toContain('get_company_profile');
     expect(rendered?.messages[0].content.text).toContain('synthesize_research');
+
+    const watchlistRendered = renderWorkflowPrompt('watchlist_sentiment_tracking', {
+      tickers: 'NVDA,AAPL,BTC',
+    });
+    expect(watchlistRendered?.messages[0].content.text).toContain('get_sentiment');
+    expect(watchlistRendered?.messages[0].content.text).toContain('get_ticker_brief');
+    expect(watchlistRendered?.messages[0].content.text).toContain('NVDA, AAPL, BTC');
+
+    const sentimentTool = MCP_TOOLS.find((t) => t.name === 'get_sentiment')!;
+    expect(sentimentTool.description).toContain('FINANCIAL SENTIMENT TRACKER');
+    expect(sentimentTool.description).toContain('$0.002');
+    expect(sentimentTool.description).toContain('get_ticker_brief');
+    expect(sentimentTool._meta).toMatchObject({
+      category: 'financial_sentiment_tracking',
+      priceUSDC: '$0.002',
+      chainingTarget: 'GET /api/v1/ticker-brief/:ticker',
+      workflowPrompts: expect.arrayContaining([
+        'watchlist_sentiment_tracking',
+        'market_sentiment_to_ticker_brief',
+      ]),
+    });
 
     const txt = buildLlmsTxt();
     expect(txt).toContain('## Cross-endpoint workflow prompt templates');
@@ -154,6 +191,12 @@ describe('High-AOV composite discovery steering', () => {
     expect(spec.paths['/api/v1/bundle/recon']?.post).toBeDefined();
     expect(
       spec.paths['/api/v1/enrich/email/{email}']?.get?.responses?.['200']?.headers?.[NEXT_RECOMMENDED_TOOLS_HEADER]
+    ).toBeDefined();
+    expect(
+      spec.paths['/api/v1/enrich/email/{email}']?.get?.responses?.['200']?.headers?.['X-Bundle-Discount-Token']
+    ).toBeDefined();
+    expect(
+      spec.paths['/api/v1/bundle/prospect-enrich']?.post?.responses?.['200']?.headers?.['X-Bundle-Discount-Applied']
     ).toBeDefined();
   });
 
@@ -205,6 +248,16 @@ describe('Composite follow-up hints on atomic endpoints', () => {
         mcpTool: 'get_ticker_brief',
         priceUSDC: '$0.02',
       },
+    });
+    const sentBody = res.body as {
+      suggestedNext: { description: string };
+      nextRecommendedTools: Array<{ tool: string; endpoint: string; when: string }>;
+    };
+    expect(sentBody.suggestedNext.description).toContain('bullish');
+    expect(sentBody.suggestedNext.description).toContain('GET /api/v1/ticker-brief/NVDA');
+    expect(sentBody.nextRecommendedTools[0]).toMatchObject({
+      tool: 'get_ticker_brief',
+      endpoint: 'GET /api/v1/ticker-brief/NVDA',
     });
   });
 
@@ -279,31 +332,79 @@ describe('Composite follow-up hints on atomic endpoints', () => {
     expect(res.statusCode).toBe(200);
     const body = res.body as {
       email: string;
+      recommendedBundle: {
+        endpoint: string;
+        mcpTool: string;
+        priceUSDC: string;
+        maxSavingsPct: number;
+        description: string;
+        exampleBody: { emails: string[]; domain?: string };
+      };
       suggestedNext: Array<{ endpoint: string; mcpTool: string; priceUSDC: string; exampleBody: Record<string, unknown> }>;
     };
     expect(body.email).toBe('jane@stripe.com');
+    expect(body.recommendedBundle).toMatchObject({
+      endpoint: 'POST /api/v1/bundle/prospect-enrich',
+      mcpTool: 'run_prospect_enrich_bundle',
+      priceUSDC: '$0.05',
+      maxSavingsPct: 38,
+      exampleBody: { emails: ['jane@stripe.com'], domain: 'stripe.com' },
+    });
+    expect(body.recommendedBundle.description).toContain('jane@stripe.com');
+    expect(body.recommendedBundle.description).toContain('stripe.com');
     expect(body.suggestedNext[0]).toMatchObject({
       endpoint: 'POST /api/v1/bundle/prospect-enrich',
       mcpTool: 'run_prospect_enrich_bundle',
       priceUSDC: '$0.05',
-      exampleBody: { emails: ['jane@stripe.com'] },
+      exampleBody: { emails: ['jane@stripe.com'], domain: 'stripe.com' },
     });
     expect(body.suggestedNext[1]).toMatchObject({
       endpoint: 'POST /api/v1/prospect',
       mcpTool: 'build_prospect_dossier',
       priceUSDC: '$0.04',
-      exampleBody: { email: 'jane@stripe.com' },
+      exampleBody: { email: 'jane@stripe.com', domain: 'stripe.com' },
     });
+  });
+
+  it('omits domain in recommendedBundle.exampleBody for freemail addresses on GET /api/v1/enrich/email/:email', async () => {
+    mockRedisGet.mockResolvedValueOnce(
+      JSON.stringify({
+        email: 'alex@gmail.com',
+        firstName: 'Alex',
+        lastName: 'Smith',
+        fullName: 'Alex Smith',
+        company: '',
+        role: '',
+        linkedinUrl: '',
+        confidence: 40,
+        cachedAt: '2026-12-19T00:00:00.000Z',
+      })
+    );
+
+    const req = { params: { email: 'alex@gmail.com' } } as unknown as Request;
+    const res = mockRes();
+    await enrichHandler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    const body = res.body as {
+      recommendedBundle: { endpoint: string; exampleBody: Record<string, unknown> };
+    };
+    expect(body.recommendedBundle.endpoint).toBe('POST /api/v1/bundle/prospect-enrich');
+    expect(body.recommendedBundle.exampleBody).toEqual({ emails: ['alex@gmail.com'] });
   });
 });
 
 describe('X-Next-Recommended-Tools HTTP response header middleware', () => {
   it('stamps X-Next-Recommended-Tools on 2xx API responses and omits it on 4xx/5xx or non-API routes', async () => {
     const app = express();
+    app.use(express.json());
     app.use(nextRecommendedToolsHeader);
     app.get('/api/v1/company/:domain', (_req, res) => res.json({ domain: 'stripe.com' }));
     app.get('/api/v1/enrich/email/:email', (_req, res) => res.json({ email: 'jane@stripe.com' }));
+    app.post('/api/v1/extract', (_req, res) => res.json({ url: 'https://stripe.com/pricing', facts: [] }));
+    app.get('/api/v1/news/summary', (_req, res) => res.json({ query: 'Stripe', summaries: [] }));
     app.post('/api/v1/prospect', (_req, res) => res.json({ ok: true }));
+    app.post('/api/v1/competitor', (_req, res) => res.json({ ok: true }));
     app.post('/api/v1/bundle/recon', (_req, res) => res.json({ ok: true }));
     app.get('/api/v1/sentiment/:ticker', (req, res) => {
       if (req.params.ticker === 'UNPAID') {
@@ -337,24 +438,84 @@ describe('X-Next-Recommended-Tools HTTP response header middleware', () => {
       });
       expect(companyTools[0].when).toContain('stripe.com');
 
-      // Atomic email enrichment guides into discounted prospect-enrich & recon bundles
+      // Atomic email enrichment guides directly into discounted prospect-enrich & recon bundles with email/domain context
       const enrichRes = await fetch(`${base}/api/v1/enrich/email/jane@stripe.com`);
       expect(enrichRes.status).toBe(200);
       const enrichHeader = enrichRes.headers.get(NEXT_RECOMMENDED_TOOLS_HEADER);
       expect(enrichHeader).toBeTruthy();
-      const enrichTools = JSON.parse(enrichHeader!) as Array<{ tool: string; endpoint: string; priceUSDC: string }>;
+      const enrichTools = JSON.parse(enrichHeader!) as Array<{
+        tool: string;
+        endpoint: string;
+        priceUSDC: string;
+        when: string;
+      }>;
       expect(enrichTools[0]).toMatchObject({
         tool: 'run_prospect_enrich_bundle',
         endpoint: 'POST /api/v1/bundle/prospect-enrich',
         priceUSDC: '$0.05',
       });
+      expect(enrichTools[0].when).toContain('jane@stripe.com');
+      expect(enrichTools[0].when).toContain('stripe.com');
       expect(enrichTools.map((t) => t.tool)).toContain('run_account_recon_bundle');
 
-      // Prospect guides into discounted recon bundle
-      const prospectRes = await fetch(`${base}/api/v1/prospect`, { method: 'POST' });
+      // POST /api/v1/extract steers #1 to /api/v1/bundle/recon with URL hostname context
+      const extractRes = await fetch(`${base}/api/v1/extract`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'https://www.linear.app/pricing' }),
+      });
+      expect(extractRes.status).toBe(200);
+      const extractTools = JSON.parse(extractRes.headers.get(NEXT_RECOMMENDED_TOOLS_HEADER)!) as Array<{
+        tool: string;
+        endpoint: string;
+        when: string;
+      }>;
+      expect(extractTools[0]).toMatchObject({
+        tool: 'run_account_recon_bundle',
+        endpoint: 'POST /api/v1/bundle/recon',
+      });
+      expect(extractTools[0].when).toContain('linear.app');
+      expect(extractTools.map((t) => t.tool)).toContain('run_prospect_enrich_bundle');
+
+      // GET /api/v1/news/summary & GET /api/v1/sentiment/:ticker also steer toward bundle endpoints
+      const newsRes = await fetch(`${base}/api/v1/news/summary?q=Stripe`);
+      expect(newsRes.status).toBe(200);
+      const newsTools = JSON.parse(newsRes.headers.get(NEXT_RECOMMENDED_TOOLS_HEADER)!) as Array<{
+        tool: string;
+        when: string;
+      }>;
+      expect(newsTools.map((t) => t.tool)).toContain('run_account_recon_bundle');
+      expect(newsTools.map((t) => t.tool)).toContain('run_prospect_enrich_bundle');
+      expect(newsTools.find((t) => t.tool === 'run_account_recon_bundle')?.when).toContain('Stripe');
+
+      const sentimentRes = await fetch(`${base}/api/v1/sentiment/NVDA`);
+      expect(sentimentRes.status).toBe(200);
+      const sentimentTools = JSON.parse(sentimentRes.headers.get(NEXT_RECOMMENDED_TOOLS_HEADER)!) as Array<{
+        tool: string;
+        endpoint: string;
+        when: string;
+      }>;
+      expect(sentimentTools[0]).toMatchObject({
+        tool: 'get_ticker_brief',
+        endpoint: 'GET /api/v1/ticker-brief/NVDA',
+      });
+      expect(sentimentTools[0].when).toContain('NVDA');
+      expect(sentimentTools.map((t) => t.tool)).toContain('run_account_recon_bundle');
+
+      // Prospect guides into discounted recon & prospect-enrich bundles with domain context
+      const prospectRes = await fetch(`${base}/api/v1/prospect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ domain: 'vercel.com' }),
+      });
       expect(prospectRes.status).toBe(200);
-      const prospectTools = JSON.parse(prospectRes.headers.get(NEXT_RECOMMENDED_TOOLS_HEADER)!) as Array<{ tool: string }>;
+      const prospectTools = JSON.parse(prospectRes.headers.get(NEXT_RECOMMENDED_TOOLS_HEADER)!) as Array<{
+        tool: string;
+        when: string;
+      }>;
       expect(prospectTools[0].tool).toBe('run_account_recon_bundle');
+      expect(prospectTools[0].when).toContain('vercel.com');
+      expect(prospectTools.map((t) => t.tool)).toContain('run_prospect_enrich_bundle');
 
       // Recon bundle guides into research/contract sub-agents
       const reconRes = await fetch(`${base}/api/v1/bundle/recon`, { method: 'POST' });

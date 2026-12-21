@@ -16,6 +16,9 @@ import {
   RETENTION_CREDIT_STATUS_HEADER,
   RETENTION_EXPERIMENT_HEADER,
   X402_DISCOUNT_HEADER,
+  BUNDLE_DISCOUNT_TOKEN_HEADER,
+  BUNDLE_DISCOUNT_APPLIED_HEADER,
+  BUNDLE_DISCOUNT_STATUS_HEADER,
 } from './middleware/retention-triggers';
 import { initRateLimiter, rateLimitByAgent } from './middleware/rate-limiter';
 import { getPaywall } from './middleware/x402-paywall';
@@ -109,6 +112,9 @@ app.use(
       RETENTION_CREDIT_STATUS_HEADER,
       RETENTION_EXPERIMENT_HEADER,
       X402_DISCOUNT_HEADER,
+      BUNDLE_DISCOUNT_TOKEN_HEADER,
+      BUNDLE_DISCOUNT_APPLIED_HEADER,
+      BUNDLE_DISCOUNT_STATUS_HEADER,
       'X-Cache',
       'X-Cache-Latency-Ms',
       'X-Data-Provider',

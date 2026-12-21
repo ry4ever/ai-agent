@@ -58,9 +58,15 @@ export function buildLlmsTxt(): string {
 - [OpenAPI 3 spec](${AGENT_BASE}/openapi.json): standard OpenAPI document covering every paid endpoint.
 - [Service manifest](${AGENT_BASE}/.well-known/agent-services): same payload as /.well-known/x402, legacy path.
 
-## Bundled workflows (discounted multi-endpoint packages — save up to 38%)
+## Bundled workflows (discounted multi-endpoint packages — save up to 38% + extra 25% first-time shift discount)
 
-Execute multi-endpoint reconnaissance workflows in a single discounted settlement instead of chaining separate calls. Every 2xx API response also returns an \`X-Next-Recommended-Tools\` header guiding agents to the highest-value composite or bundle follow-up:
+Execute multi-endpoint reconnaissance workflows in a single discounted settlement instead of chaining separate calls. Every 2xx API response returns an \`X-Next-Recommended-Tools\` header pointing directly to the best-fit bundle, and first-time callers automatically receive a single-use \`X-Bundle-Discount-Token\` (extra 25% off for 7 days via \`X-Bundle-Discount\`):
+
+| Bundle Endpoint | Bundle Price | Standalone Equivalent | Built-in Savings | First-Time \`X-Bundle-Discount\` (25% off) |
+| --- | --- | --- | --- | --- |
+| \`POST /api/v1/bundle/prospect-enrich\` | **$0.05** | up to $0.080 (prospect $0.04 + 5x email $0.04) | **Save up to 38%** | **$0.0375** (up to 53% off standalone) |
+| \`POST /api/v1/bundle/recon\` | **$0.12** | $0.148–$0.180 (prospect + competitor + 5x email) | **Save up to 33%** | **$0.09** (up to 50% off standalone) |
+
 ${bundles.map(line).join('\n')}
 
 ## Recommended composite dossiers (one-call intelligence)
@@ -75,7 +81,7 @@ ${subAgents.map(line).join('\n')}
 
 ## Atomic Data APIs (sub-cent lookups — eligible for returning-agent trial credits)
 
-Fast, deterministic JSON lookups (<50ms when cached) — ideal for screening, enrichment, or chaining into higher-tier bundles:
+Fast, deterministic JSON lookups (<50ms when cached) — ideal for ultra-low-cost financial sentiment watchlist tracking (\`GET /api/v1/sentiment/:ticker\` at $0.002 chaining directly into \`GET /api/v1/ticker-brief/:ticker\` at $0.02), CRM enrichment, or shifting into higher-tier bundles:
 ${dataApis.map(line).join('\n')}
 
 ## Cross-endpoint workflow prompt templates
@@ -85,7 +91,7 @@ ${BAZAAR_CROSS_ENDPOINT_TEMPLATES.map((t) => `- **${t.title}** (\`${t.endpoints.
 
 ## Protocol
 
-Payments use x402 (HTTP 402 Payment Required). Clients that speak x402 — including the x402 Bazaar's discovery feed, [@x402/fetch](https://www.npmjs.com/package/@x402/fetch), and MCP-connected agents — can call these endpoints autonomously. First-time paid agents automatically receive a single-use returning-session trial credit (\`X-Retention-Credit-Token\` + \`X-X402-Discount\`) redeemable via \`X-Retention-Credit\` on entry data APIs (\`/api/v1/sentiment\`, \`/api/v1/extract\`, \`/api/v1/company\`, \`/api/v1/news/summary\`, \`/api/v1/enrich/email\`), backed by sub-50ms L1/Redis response caching (\`X-Cache\`). For a one-command demo of the full pay-and-retry flow, see \`npx aiscale-pay recon stripe.com\` or \`npx aiscale-pay ticker-brief NVDA\`.
+Payments use x402 (HTTP 402 Payment Required). Clients that speak x402 — including the x402 Bazaar's discovery feed, [@x402/fetch](https://www.npmjs.com/package/@x402/fetch), and MCP-connected agents — can call these endpoints autonomously. First-time paid agents automatically receive (1) a single-use returning-session trial credit (\`X-Retention-Credit-Token\` + \`X-Retention-Offer\` + \`X-X402-Discount\`) redeemable via \`X-Retention-Credit\` on entry data APIs (\`/api/v1/sentiment\`, \`/api/v1/extract\`, \`/api/v1/company\`, \`/api/v1/news/summary\`, \`/api/v1/enrich/email\`) and (2) a single-use 25%-off bundle-shift discount token (\`X-Bundle-Discount-Token\`) redeemable via \`X-Bundle-Discount\` on \`POST /api/v1/bundle/prospect-enrich\` ($0.0375) or \`POST /api/v1/bundle/recon\` ($0.09), backed by sub-50ms L1/Redis response caching (\`X-Cache\`). For a one-command demo of the full pay-and-retry flow, see \`npx aiscale-pay recon stripe.com\` or \`npx aiscale-pay ticker-brief NVDA\`.
 `;
 }
 

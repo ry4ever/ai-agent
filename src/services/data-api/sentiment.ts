@@ -9,8 +9,70 @@ import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
 import { PRICING, microToUSD } from '../../config/pricing';
+import { fetchGoogleNewsRss } from '../../utils/news-rss';
+import { getNextRecommendedToolsForRequest } from '../../middleware/next-recommended-tools';
 
 const CACHE_TTL = 300; // 5 minutes
+
+const BULLISH_KEYWORDS = [
+  'beat', 'beats', 'surge', 'surges', 'rally', 'rallies', 'soar', 'soars', 'upgrade', 'upgraded',
+  'bullish', 'growth', 'record', 'strong', 'outperform', 'breakout', 'gains', 'profit', 'raises',
+  'approval', 'partnership', 'buyback', 'expansion', 'momentum', 'optimism',
+];
+
+const BEARISH_KEYWORDS = [
+  'miss', 'misses', 'plunge', 'plunges', 'drop', 'drops', 'fall', 'falls', 'downgrade', 'downgraded',
+  'bearish', 'decline', 'loss', 'weak', 'underperform', 'lawsuit', 'probe', 'investigation', 'cuts',
+  'layoffs', 'recall', 'warning', 'risk', 'slump', 'crash', 'tariff', 'headwind', 'debt',
+];
+
+export interface SentimentProviderStatus {
+  primaryProvider: 'alpha_vantage' | 'finviz';
+  alphaVantageConfigured: boolean;
+  commercialSafeFallbacks: readonly ['finviz', 'yahoo_rss', 'google_rss', 'lexicon_scorer'];
+  commercialSafeFallbacksActive: boolean;
+}
+
+/**
+ * Reports active primary + commercial-safe fallback providers for `/api/v1/sentiment`.
+ * Even when Alpha Vantage is unconfigured or rate-limited, Finviz -> Yahoo Finance RSS ->
+ * Google News RSS + Gemini/lexicon scoring remain active at $0 upstream API licensing cost.
+ */
+export function getSentimentProviderStatus(): SentimentProviderStatus {
+  const rawKey = process.env.ALPHA_VANTAGE_API_KEY?.trim();
+  const alphaVantageConfigured = Boolean(rawKey && rawKey !== 'your_alpha_vantage_key');
+  return {
+    primaryProvider: alphaVantageConfigured ? 'alpha_vantage' : 'finviz',
+    alphaVantageConfigured,
+    commercialSafeFallbacks: ['finviz', 'yahoo_rss', 'google_rss', 'lexicon_scorer'],
+    commercialSafeFallbacksActive: true,
+  };
+}
+
+/**
+ * Deterministic commercial-safe headline sentiment scorer used when Gemini is
+ * unavailable or unconfigured so fallback headlines still yield a real score.
+ */
+export function scoreHeadlinesLexicon(headlines: string[]): number {
+  if (headlines.length === 0) return 0;
+  let hits = 0;
+  let balance = 0;
+  for (const h of headlines) {
+    const words = h.toLowerCase().match(/[a-z]+/g) ?? [];
+    for (const w of words) {
+      if (BULLISH_KEYWORDS.includes(w)) {
+        balance += 1;
+        hits += 1;
+      } else if (BEARISH_KEYWORDS.includes(w)) {
+        balance -= 1;
+        hits += 1;
+      }
+    }
+  }
+  if (hits === 0) return 0;
+  const raw = balance / Math.max(hits, 2);
+  return parseFloat(Math.max(-1, Math.min(1, raw)).toFixed(4));
+}
 
 export interface SentimentResult {
   ticker: string;
@@ -34,21 +96,26 @@ export async function getSentimentData(req: Request, rawTicker: string): Promise
 export async function sentimentHandler(req: Request, res: Response): Promise<void> {
   const ticker = ((req.params['ticker'] as string) ?? '').toUpperCase().trim();
 
-  if (!ticker || !/^[A-Z0-9.]{1,10}$/.test(ticker)) {
+  if (!ticker || !/^[A-Z0-9.-]{1,10}$/.test(ticker)) {
     res.status(400).json({ error: 'Invalid ticker symbol' });
     return;
   }
 
   try {
     const result = await getSentimentData(req, ticker);
+    const briefEndpoint = `GET /api/v1/ticker-brief/${encodeURIComponent(ticker)}`;
     res.json({
       ...result,
       suggestedNext: {
-        endpoint: `GET /api/v1/ticker-brief/${encodeURIComponent(ticker)}`,
+        endpoint: briefEndpoint,
         mcpTool: 'get_ticker_brief',
         priceUSDC: `$${microToUSD(PRICING.TICKER_BRIEF)}`,
-        description: `Get real-time sentiment, summarized news headlines, bullish catalysts, risks, and an executive briefing for ${ticker} in one call.`,
+        description: `${ticker} is currently ${result.label} (score ${result.score}): escalate to ${briefEndpoint} ($${microToUSD(PRICING.TICKER_BRIEF)}) for summarized news headlines, bullish catalysts, risks, and an executive briefing in one call.`,
       },
+      nextRecommendedTools: getNextRecommendedToolsForRequest(
+        'GET',
+        `/api/v1/sentiment/${encodeURIComponent(ticker)}`
+      ),
     });
   } catch (err) {
     logger.error('Sentiment fetch failed', { ticker, err });
@@ -231,6 +298,35 @@ async function scrapeAndScoreSentiment(req: Request, ticker: string): Promise<Se
     }
   }
 
+  // Tertiary commercial-safe headline source: Google News RSS (covers crypto like BTC/ETH and non-US tickers)
+  if (headlines.length === 0) {
+    const googleStart = performance.now();
+    try {
+      const articles = await fetchGoogleNewsRss(`${ticker} market stock OR crypto`, 10);
+      for (const art of articles) {
+        if (art.title.length > 10 && headlines.length < 15) {
+          headlines.push(art.title);
+        }
+      }
+      recordProviderCall({
+        provider: 'google_rss',
+        endpoint: '/api/v1/sentiment',
+        ok: headlines.length > 0,
+        latencyMs: performance.now() - googleStart,
+        error: headlines.length > 0 ? undefined : 'no_headlines',
+      });
+    } catch (err) {
+      recordProviderCall({
+        provider: 'google_rss',
+        endpoint: '/api/v1/sentiment',
+        ok: false,
+        latencyMs: performance.now() - googleStart,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      logger.warn('Google News RSS sentiment fallback failed', { ticker, err });
+    }
+  }
+
   // Score scraped headlines with Gemini Flash-Lite when available
   const geminiKey = getGeminiApiKey();
   if (geminiKey && headlines.length > 0) {
@@ -299,6 +395,20 @@ ${headlines.map((h, i) => `${i + 1}. ${h}`).join('\n')}`,
         cachedAt: new Date().toISOString(),
       };
     }
+  }
+
+  // Deterministic lexicon fallback when headlines were retrieved via commercial-safe
+  // RSS/scrape providers but Gemini is unconfigured or unavailable.
+  if (headlines.length > 0) {
+    const lexScore = scoreHeadlinesLexicon(headlines);
+    return {
+      ticker,
+      score: lexScore,
+      label: scoreToLabel(lexScore),
+      volume: headlines.length,
+      sources: headlines.length,
+      cachedAt: new Date().toISOString(),
+    };
   }
 
   // Last resort: neutral score

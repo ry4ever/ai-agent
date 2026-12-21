@@ -8,22 +8,11 @@ import { getCachedJson, hashCacheKey, setCachedJson } from '../../utils/cache';
 import { recordEstimatedCost } from '../../utils/cost-tracker';
 import { estimateGeminiCostUSD } from '../../utils/gemini-cost';
 import { generateGeminiJson, getGeminiApiKey, getGeminiModels } from '../../utils/gemini';
+import { extractBusinessDomain } from '../../utils/email-domain';
+
+export { extractBusinessDomain };
 
 const CACHE_TTL = 86400; // 24 hours
-
-const FREE_EMAIL_DOMAINS = new Set([
-  'gmail.com',
-  'googlemail.com',
-  'yahoo.com',
-  'outlook.com',
-  'hotmail.com',
-  'live.com',
-  'icloud.com',
-  'me.com',
-  'aol.com',
-  'proton.me',
-  'protonmail.com',
-]);
 
 export const ProspectRequestSchema = z
   .object({
@@ -58,15 +47,6 @@ export interface ProspectResult {
   recentNews: NewsSummary[];
   dossier: ProspectDossier;
   generatedAt: string;
-}
-
-export function extractBusinessDomain(email?: string, explicitDomain?: string): string | null {
-  if (explicitDomain) return explicitDomain.toLowerCase().trim();
-  if (!email) return null;
-  const parts = email.toLowerCase().trim().split('@');
-  const domain = parts[1];
-  if (!domain || FREE_EMAIL_DOMAINS.has(domain)) return null;
-  return domain;
 }
 
 export interface ProspectInput {

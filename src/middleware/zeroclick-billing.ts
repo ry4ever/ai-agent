@@ -15,13 +15,21 @@ import {
 import { validateBody } from './validate-body';
 import { logger, paymentLogger } from './logger';
 import {
+  BUNDLE_DISCOUNT_APPLIED_HEADER,
+  BUNDLE_DISCOUNT_REQUEST_HEADER,
+  BUNDLE_DISCOUNT_STATUS_HEADER,
   RETENTION_CREDIT_REDEEMED_HEADER,
   RETENTION_CREDIT_REQUEST_HEADER,
   RETENTION_CREDIT_STATUS_HEADER,
+  X402_DISCOUNT_HEADER,
+  isBundleDiscountEligibleRoute,
   isTrialCreditEligibleRoute,
+  markBundleDiscountConsumedSync,
+  recordBundleDiscountRejection,
   recordRetentionRejection,
   resolveAgentIdentifier,
   verifyAndConsumeRetentionCredit,
+  verifyBundleDiscountToken,
   type RetentionRequest,
 } from './retention-triggers';
 import { readCostBreakdown, type CostBreakdown } from '../utils/cost-tracker';
@@ -439,6 +447,7 @@ export function createBillingMiddleware(
   const zcGuard = createZeroClickGuard(spec, options);
   const bodyValidator = bodySchema ? validateBody(bodySchema) : null;
   const trialCreditEligible = isTrialCreditEligibleRoute(routeKey);
+  const bundleDiscountEligible = isBundleDiscountEligibleRoute(routeKey);
 
   return (req: Request, res: Response, next: NextFunction): void => {
     if (isZeroClickRequest(req)) {
@@ -452,80 +461,176 @@ export function createBillingMiddleware(
       return;
     }
 
-    // Returning-agent single-use trial credit redemption (eligible low-COGS data routes only).
-    // Validates POST body BEFORE consuming the token so malformed 400s never burn a credit.
-    const rawCredit = req.headers[RETENTION_CREDIT_REQUEST_HEADER];
-    const creditToken =
-      typeof rawCredit === 'string'
-        ? rawCredit.trim()
-        : Array.isArray(rawCredit)
-          ? rawCredit[0]?.trim() ?? ''
+    // First-time caller automated bundle-shift discount token handling
+    // (`X-Bundle-Discount` header -> dynamic 25% off x402 settlement on bundles).
+    // On 402 probes, validates without consuming; on paid 2xx settlements, consumes
+    // the single-use nonce and stamps X-Bundle-Discount-Applied: true.
+    const rawBundleDiscount = req.headers[BUNDLE_DISCOUNT_REQUEST_HEADER];
+    const bundleDiscountToken =
+      typeof rawBundleDiscount === 'string'
+        ? rawBundleDiscount.trim()
+        : Array.isArray(rawBundleDiscount)
+          ? rawBundleDiscount[0]?.trim() ?? ''
           : '';
 
-    if (creditToken && !hasX402PaymentHeader(req)) {
-      if (!trialCreditEligible) {
-        recordRetentionRejection({
+    const proceedToX402Flow = (): void => {
+      // Returning-agent single-use trial credit redemption (eligible low-COGS data routes only).
+      // Validates POST body BEFORE consuming the token so malformed 400s never burn a credit.
+      const rawCredit = req.headers[RETENTION_CREDIT_REQUEST_HEADER];
+      const creditToken =
+        typeof rawCredit === 'string'
+          ? rawCredit.trim()
+          : Array.isArray(rawCredit)
+            ? rawCredit[0]?.trim() ?? ''
+            : '';
+
+      if (creditToken && !hasX402PaymentHeader(req)) {
+        if (!trialCreditEligible) {
+          recordRetentionRejection({
+            agentId: resolveAgentIdentifier(req),
+            reason: 'route_not_eligible',
+            targetEndpoint: spec.endpointLabel,
+          });
+          res.setHeader(RETENTION_CREDIT_STATUS_HEADER, 'route_not_eligible');
+        } else {
+          const tryConsumeCredit = (): void => {
+            void verifyAndConsumeRetentionCredit(creditToken, {
+              expectedAgentId: resolveAgentIdentifier(req),
+              routeKey,
+            })
+              .then((verification) => {
+                if (verification.valid) {
+                  const r = req as RetentionRequest;
+                  r.retentionCreditRedeemed = true;
+                  r.retentionCreditAgent = verification.agentId;
+                  res.setHeader(RETENTION_CREDIT_REDEEMED_HEADER, 'true');
+                  res.setHeader(RETENTION_CREDIT_STATUS_HEADER, 'redeemed');
+                  logger.info('Returning-agent retention trial credit redeemed', {
+                    routeKey,
+                    agentId: verification.agentId,
+                    nonce: verification.nonce,
+                    variant: verification.variant,
+                    entryEndpoint: verification.entryEndpoint,
+                  });
+                  next();
+                  return;
+                }
+
+                res.setHeader(RETENTION_CREDIT_STATUS_HEADER, verification.reason);
+                x402Paywall(req, res, next);
+              })
+              .catch(next);
+          };
+
+          if (bodyValidator) {
+            bodyValidator(req, res, (valErr?: unknown) => {
+              if (valErr) return next(valErr);
+              tryConsumeCredit();
+            });
+          } else {
+            tryConsumeCredit();
+          }
+          return;
+        }
+      }
+
+      if (bodyValidator && hasX402PaymentHeader(req)) {
+        bodyValidator(req, res, (valErr?: unknown) => {
+          if (valErr) return next(valErr);
+          return x402Paywall(req, res, next);
+        });
+        return;
+      }
+
+      x402Paywall(req, res, (paywallErr?: unknown) => {
+        if (paywallErr) return next(paywallErr);
+        if (bodyValidator) {
+          return bodyValidator(req, res, next);
+        }
+        return next();
+      });
+    };
+
+    if (bundleDiscountToken) {
+      if (!bundleDiscountEligible) {
+        recordBundleDiscountRejection({
           agentId: resolveAgentIdentifier(req),
           reason: 'route_not_eligible',
           targetEndpoint: spec.endpointLabel,
         });
-        res.setHeader(RETENTION_CREDIT_STATUS_HEADER, 'route_not_eligible');
-      } else {
-        const tryConsumeCredit = (): void => {
-          void verifyAndConsumeRetentionCredit(creditToken, {
-            expectedAgentId: resolveAgentIdentifier(req),
-            routeKey,
-          })
-            .then((verification) => {
-              if (verification.valid) {
-                const r = req as RetentionRequest;
-                r.retentionCreditRedeemed = true;
-                r.retentionCreditAgent = verification.agentId;
-                res.setHeader(RETENTION_CREDIT_REDEEMED_HEADER, 'true');
-                res.setHeader(RETENTION_CREDIT_STATUS_HEADER, 'redeemed');
-                logger.info('Returning-agent retention trial credit redeemed', {
-                  routeKey,
-                  agentId: verification.agentId,
-                  nonce: verification.nonce,
-                  variant: verification.variant,
-                  entryEndpoint: verification.entryEndpoint,
-                });
-                next();
-                return;
-              }
-
-              res.setHeader(RETENTION_CREDIT_STATUS_HEADER, verification.reason);
-              x402Paywall(req, res, next);
-            })
-            .catch(next);
-        };
-
-        if (bodyValidator) {
-          bodyValidator(req, res, (valErr?: unknown) => {
-            if (valErr) return next(valErr);
-            tryConsumeCredit();
-          });
-        } else {
-          tryConsumeCredit();
-        }
+        res.setHeader(BUNDLE_DISCOUNT_STATUS_HEADER, 'route_not_eligible');
+        proceedToX402Flow();
         return;
       }
-    }
 
-    if (bodyValidator && hasX402PaymentHeader(req)) {
-      bodyValidator(req, res, (valErr?: unknown) => {
-        if (valErr) return next(valErr);
-        return x402Paywall(req, res, next);
-      });
+      void verifyBundleDiscountToken(bundleDiscountToken, {
+        expectedAgentId: resolveAgentIdentifier(req),
+        routeKey,
+      })
+        .then((check) => {
+          if (!check.valid) {
+            recordBundleDiscountRejection({
+              agentId: check.agentId ?? resolveAgentIdentifier(req),
+              reason: check.reason,
+              targetEndpoint: spec.endpointLabel,
+              entryEndpoint: check.entryEndpoint,
+            });
+            res.setHeader(BUNDLE_DISCOUNT_STATUS_HEADER, check.reason);
+            proceedToX402Flow();
+            return;
+          }
+
+          if (!hasX402PaymentHeader(req)) {
+            res.setHeader(BUNDLE_DISCOUNT_STATUS_HEADER, 'eligible');
+            res.setHeader(
+              X402_DISCOUNT_HEADER,
+              `bundle-shift-eligible=1; discount-pct=${check.discountPct}; list-usdc=${check.listPriceUsd}; discounted-usdc=${check.discountedPriceUsd}`
+            );
+            proceedToX402Flow();
+            return;
+          }
+
+          // Paid retry with valid bundle discount token: consume the single-use
+          // nonce ONLY once the bundle request succeeds with a 2xx response.
+          const originalWriteHead = res.writeHead.bind(res);
+          let consumed = false;
+          res.writeHead = function (this: Response, statusCode: number, ...args: unknown[]) {
+            if (!consumed && statusCode >= 200 && statusCode < 300 && !res.headersSent) {
+              consumed = true;
+              const ok = markBundleDiscountConsumedSync({
+                agentId: check.agentId,
+                nonce: check.nonce,
+                exp: check.exp,
+                entryEndpoint: check.entryEndpoint,
+                routeKey,
+                savingsUsd: check.savingsUsd,
+              });
+              if (ok) {
+                res.setHeader(BUNDLE_DISCOUNT_APPLIED_HEADER, 'true');
+                res.setHeader(BUNDLE_DISCOUNT_STATUS_HEADER, 'redeemed');
+                res.setHeader(
+                  X402_DISCOUNT_HEADER,
+                  `bundle-discount-redeemed=1; discount-pct=${check.discountPct}; list-usdc=${check.listPriceUsd}; paid-usdc=${check.discountedPriceUsd}`
+                );
+                logger.info('First-time caller bundle-shift discount redeemed', {
+                  routeKey,
+                  agentId: check.agentId,
+                  nonce: check.nonce,
+                  discountPct: check.discountPct,
+                  entryEndpoint: check.entryEndpoint,
+                  paidUsd: check.discountedPriceUsd,
+                });
+              }
+            }
+            return (originalWriteHead as (...a: unknown[]) => Response)(statusCode, ...args);
+          } as typeof res.writeHead;
+
+          proceedToX402Flow();
+        })
+        .catch(next);
       return;
     }
 
-    x402Paywall(req, res, (paywallErr?: unknown) => {
-      if (paywallErr) return next(paywallErr);
-      if (bodyValidator) {
-        return bodyValidator(req, res, next);
-      }
-      return next();
-    });
+    proceedToX402Flow();
   };
 }

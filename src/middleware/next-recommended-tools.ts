@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { getNextRecommendedTools, type NextRecommendedTool } from '../mcp/tools';
+import { extractBusinessDomain } from '../utils/email-domain';
 
 export const NEXT_RECOMMENDED_TOOLS_HEADER = 'X-Next-Recommended-Tools';
 
@@ -42,9 +43,25 @@ function sanitizeHeaderAscii(input: string): string {
     .replace(/[^\x20-\x7E]/g, '');
 }
 
+export interface RecommendationContext {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+}
+
+function extractHostnameFromUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.hostname.replace(/^www\./i, '').toLowerCase() || null;
+  } catch {
+    return null;
+  }
+}
+
 export function getNextRecommendedToolsForRequest(
   method: string,
-  path: string
+  path: string,
+  ctx?: RecommendationContext
 ): NextRecommendedTool[] {
   const normalizedMethod = method.toUpperCase();
   const normalizedPath = path.replace(/\/+$/, '') || '/';
@@ -54,6 +71,38 @@ export function getNextRecommendedToolsForRequest(
   if (!match) return [];
 
   const base = getNextRecommendedTools(match.toolName);
+
+  // Personalize GET /api/v1/sentiment/:ticker with the exact ticker symbol so
+  // $0.002 sentiment checks chain directly into GET /api/v1/ticker-brief/:ticker ($0.02).
+  if (match.toolName === 'get_sentiment') {
+    const rawSegment = normalizedPath.split('/').pop() ?? '';
+    let ticker = rawSegment;
+    try {
+      ticker = decodeURIComponent(rawSegment);
+    } catch {
+      // Keep raw segment if percent-decoding fails
+    }
+    ticker = ticker.toUpperCase().trim();
+    if (ticker) {
+      const briefEndpoint = `GET /api/v1/ticker-brief/${encodeURIComponent(ticker)}`;
+      return base.map((item) => {
+        if (item.tool === 'get_ticker_brief') {
+          return {
+            ...item,
+            endpoint: briefEndpoint,
+            when: `BEST NEXT STEP for ${ticker}: Escalate from $0.002 sentiment to ${briefEndpoint} ($0.02) for summarized news headlines, bullish catalysts, risks, and an executive market briefing.`,
+          };
+        }
+        if (item.tool === 'synthesize_research') {
+          return {
+            ...item,
+            when: `Deep-dive into the fundamental thesis and catalysts driving ${ticker} sentiment ($0.15).`,
+          };
+        }
+        return item;
+      });
+    }
+  }
 
   // Personalize /api/v1/company/:domain recommendations with the exact target
   // domain so single-call company agents transition directly into the discounted
@@ -65,13 +114,118 @@ export function getNextRecommendedToolsForRequest(
         if (item.tool === 'run_prospect_enrich_bundle') {
           return {
             ...item,
-            when: `BEST NEXT STEP for ${domain}: Bundle up to 5 email enrichments + full B2B prospect dossier with domain="${domain}" for $0.05 (save up to 38%).`,
+            when: `BEST NEXT STEP for ${domain}: Bundle up to 5 email enrichments + full B2B prospect dossier with domain="${domain}" for $0.05 (save up to 38%; $0.0375 with first-time X-Bundle-Discount).`,
           };
         }
         if (item.tool === 'run_account_recon_bundle') {
           return {
             ...item,
-            when: `Full account recon for ${domain}: prospect dossier + multi-contact enrichment + competitor battlecard with domain="${domain}" for $0.12 (save up to 33%).`,
+            when: `Full account recon for ${domain}: prospect dossier + multi-contact enrichment + competitor battlecard with domain="${domain}" for $0.12 (save up to 33%; $0.09 with first-time X-Bundle-Discount).`,
+          };
+        }
+        return item;
+      });
+    }
+  }
+
+  // Personalize /api/v1/enrich/email/:email recommendations with the enriched
+  // email (and inferred business domain) so single-call email-enrichment agents
+  // transition directly into POST /api/v1/bundle/prospect-enrich ($0.05, 38% off).
+  if (match.toolName === 'enrich_email') {
+    const rawSegment = normalizedPath.split('/').pop() ?? '';
+    let email = rawSegment;
+    try {
+      email = decodeURIComponent(rawSegment);
+    } catch {
+      // Keep raw segment if percent-decoding fails
+    }
+    email = email.toLowerCase().trim();
+    if (email) {
+      const businessDomain = extractBusinessDomain(email);
+      const domainSuffix = businessDomain ? ` at ${businessDomain}` : '';
+      const domainArg = businessDomain ? ` and domain="${businessDomain}"` : '';
+      return base.map((item) => {
+        if (item.tool === 'run_prospect_enrich_bundle') {
+          return {
+            ...item,
+            when: `BEST NEXT STEP for ${email}: Bundle up to 5 email enrichments${domainSuffix} + full B2B prospect dossier with emails=["${email}"]${domainArg} for $0.05 (save up to 38%; $0.0375 with first-time X-Bundle-Discount).`,
+          };
+        }
+        if (item.tool === 'run_account_recon_bundle') {
+          return {
+            ...item,
+            when: `Full account recon for ${email}: multi-contact enrichment + prospect dossier + competitor battlecard with email="${email}"${domainArg} for $0.12 (save up to 33%; $0.09 with first-time X-Bundle-Discount).`,
+          };
+        }
+        if (item.tool === 'build_prospect_dossier') {
+          return {
+            ...item,
+            when: `Generate pain points, personalization hooks, and a ready-to-send outreach opener for ${email} ($0.04).`,
+          };
+        }
+        return item;
+      });
+    }
+  }
+
+  // Personalize POST /api/v1/extract with the extracted URL hostname so agents
+  // shift directly into POST /api/v1/bundle/recon ($0.12, save up to 33%).
+  if (match.toolName === 'extract_structured_data') {
+    const domain = extractHostnameFromUrl(ctx?.body?.url);
+    if (domain) {
+      return base.map((item) => {
+        if (item.tool === 'run_account_recon_bundle') {
+          return {
+            ...item,
+            when: `BEST NEXT STEP for ${domain}: Combine pricing/page extraction + competitor SWOT + prospect dossier + up to 5 email enrichments with domain="${domain}" for $0.12 (save up to 33%; $0.09 with first-time X-Bundle-Discount).`,
+          };
+        }
+        if (item.tool === 'run_prospect_enrich_bundle') {
+          return {
+            ...item,
+            when: `Bundle up to 5 email enrichments + B2B prospect dossier for ${domain} with domain="${domain}" for $0.05 (save up to 38%; $0.0375 with first-time X-Bundle-Discount).`,
+          };
+        }
+        return item;
+      });
+    }
+  }
+
+  // Personalize POST /api/v1/prospect and POST /api/v1/competitor with domain/email
+  // so single-dossier callers discover discounted multi-endpoint bundles.
+  if (match.toolName === 'build_prospect_dossier' || match.toolName === 'build_competitor_dossier') {
+    const rawDomain = typeof ctx?.body?.domain === 'string' ? ctx.body.domain.trim().toLowerCase() : '';
+    const rawEmail = typeof ctx?.body?.email === 'string' ? ctx.body.email.trim().toLowerCase() : '';
+    const targetDomain = rawDomain || extractBusinessDomain(rawEmail) || '';
+    if (targetDomain) {
+      return base.map((item) => {
+        if (item.tool === 'run_account_recon_bundle') {
+          return {
+            ...item,
+            when: `BEST NEXT STEP for ${targetDomain}: Bundle multi-contact enrichment + prospect intel + competitor SWOT battlecard with domain="${targetDomain}" for $0.12 (save up to 33%; $0.09 with first-time X-Bundle-Discount).`,
+          };
+        }
+        if (item.tool === 'run_prospect_enrich_bundle') {
+          return {
+            ...item,
+            when: `Expand outreach at ${targetDomain}: enrich up to 5 buyer emails + full prospect dossier with domain="${targetDomain}" for $0.05 (save up to 38%; $0.0375 with first-time X-Bundle-Discount).`,
+          };
+        }
+        return item;
+      });
+    }
+  }
+
+  // Personalize GET /api/v1/news/summary?q=... with topic context pointing to recon bundle
+  if (match.toolName === 'get_news_summary') {
+    const rawQ = ctx?.query?.q;
+    const topic = typeof rawQ === 'string' ? rawQ.trim() : '';
+    if (topic) {
+      return base.map((item) => {
+        if (item.tool === 'run_account_recon_bundle') {
+          return {
+            ...item,
+            when: `Turn "${topic}" news into a full prospect + up to 5 email enrichments + competitor battlecard bundle for $0.12 (save up to 33%; $0.09 with first-time X-Bundle-Discount).`,
           };
         }
         return item;
@@ -103,7 +257,10 @@ export function nextRecommendedToolsHeader(
   res: Response,
   next: NextFunction
 ): void {
-  const recommendations = getNextRecommendedToolsForRequest(req.method, req.path);
+  const recommendations = getNextRecommendedToolsForRequest(req.method, req.path, {
+    body: req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : undefined,
+    query: req.query && typeof req.query === 'object' ? (req.query as Record<string, unknown>) : undefined,
+  });
   if (recommendations.length === 0) {
     next();
     return;

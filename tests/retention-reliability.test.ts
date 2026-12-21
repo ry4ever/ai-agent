@@ -30,6 +30,9 @@ import {
   retentionTriggersHeader,
   mintRetentionCreditToken,
   verifyAndConsumeRetentionCredit,
+  mintBundleDiscountToken,
+  verifyBundleDiscountToken,
+  resolveBundleShiftX402Price,
   resetRetentionStateForTests,
   assignRetentionExperimentVariant,
   getRetentionTelemetry,
@@ -39,7 +42,19 @@ import {
   RETENTION_CREDIT_STATUS_HEADER,
   RETENTION_EXPERIMENT_HEADER,
   X402_DISCOUNT_HEADER,
+  BUNDLE_DISCOUNT_TOKEN_HEADER,
+  BUNDLE_DISCOUNT_APPLIED_HEADER,
+  BUNDLE_DISCOUNT_STATUS_HEADER,
 } from '../src/middleware/retention-triggers';
+import { withFacilitatorUrl } from '../src/middleware/x402-paywall';
+import { routeConfigs } from '../src/config/x402-bazaar-config';
+import { ProspectEnrichBundleRequestSchema } from '../src/services/data-api/bundle';
+import axios from 'axios';
+import {
+  getSentimentData,
+  getSentimentProviderStatus,
+  scoreHeadlinesLexicon,
+} from '../src/services/data-api/sentiment';
 import { classifyAgentRetention, buildSingleCallDropoffReport } from '../src/admin/queries';
 import { renderAdminHubHtml } from '../src/admin/hub-ui';
 
@@ -432,10 +447,14 @@ describe('Automated retention triggers & returning-agent trial credits', () => {
         trigger: string;
         sessionCalls: number;
         creditToken: string;
+        recommendedBundle: string;
+        nextStepPrompt: string;
       };
       expect(offer1.trigger).toBe('first_call_return_credit');
       expect(offer1.sessionCalls).toBe(1);
       expect(offer1.creditToken).toBe(token);
+      expect(offer1.recommendedBundle).toBe('GET /api/v1/ticker-brief/NVDA');
+      expect(offer1.nextStepPrompt).toContain('GET /api/v1/ticker-brief/NVDA');
 
       // 3. Ineligible expensive route (/api/v1/research) rejects trial credit and returns 402
       const researchAttempt = await fetch(`${base}/api/v1/research`, {
@@ -617,6 +636,371 @@ describe('Automated retention triggers & returning-agent trial credits', () => {
       await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
     }
   });
+
+  it('triggers Variant A ($0.008/7d) and Variant B ($0.02/3d) credits and X-Retention-Offer headers on /api/v1/enrich/email', async () => {
+    const paywallSpy = vi.fn((req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (req.headers['x-payment'] || req.headers['payment-signature']) {
+        next();
+        return;
+      }
+      res.status(402).json({ error: 'Payment required' });
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use(retentionTriggersHeader);
+
+    app.get(
+      '/api/v1/enrich/email/:email',
+      createBillingMiddleware('GET /api/v1/enrich/email/:email', paywallSpy),
+      (req, res) => res.json({ email: req.params.email, company: 'Stripe' })
+    );
+    app.get(
+      '/api/v1/ticker-brief/:ticker',
+      createBillingMiddleware('GET /api/v1/ticker-brief/:ticker', paywallSpy),
+      (req, res) => res.json({ ticker: req.params.ticker })
+    );
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Bind failed');
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    let walletA = '';
+    let walletB = '';
+    for (let i = 0; i < 100 && (!walletA || !walletB); i++) {
+      const candidate = `0xemail_agent_${i.toString().padStart(4, '0')}`;
+      const assigned = assignRetentionExperimentVariant(candidate);
+      if (assigned.id === 'A' && !walletA) walletA = candidate;
+      if (assigned.id === 'B' && !walletB) walletB = candidate;
+    }
+    expect(walletA).toBeTruthy();
+    expect(walletB).toBeTruthy();
+
+    try {
+      // Unpaid probe on /api/v1/enrich/email receives 402 with NO retention headers
+      const unpaid = await fetch(`${base}/api/v1/enrich/email/jane@stripe.com`);
+      expect(unpaid.status).toBe(402);
+      expect(unpaid.headers.get(RETENTION_OFFER_HEADER)).toBeNull();
+      expect(unpaid.headers.get(RETENTION_CREDIT_TOKEN_HEADER)).toBeNull();
+
+      // Variant A single-call exit on /api/v1/enrich/email/jane@stripe.com -> $0.008 / 7d credit + prospect-enrich prompt
+      const resA = await fetch(`${base}/api/v1/enrich/email/jane@stripe.com`, {
+        headers: { 'x-payment': fakeX402PaymentHeader(walletA) },
+      });
+      expect(resA.status).toBe(200);
+      expect(resA.headers.get(RETENTION_EXPERIMENT_HEADER)).toContain('variant=A');
+      expect(resA.headers.get(RETENTION_EXPERIMENT_HEADER)).toContain('max-credit-usdc=0.008');
+      expect(resA.headers.get(RETENTION_EXPERIMENT_HEADER)).toContain('ttl-days=7');
+      const offerA = JSON.parse(resA.headers.get(RETENTION_OFFER_HEADER)!) as {
+        trigger: string;
+        variant: string;
+        ttlDays: number;
+        maxCreditUSDC: string;
+        recommendedBundle: string;
+        recommendedBundlePriceUSDC: string;
+        secondaryBundle: string;
+        nextStepPrompt: string;
+        recommendedBundleExampleBody: { emails: string[]; domain: string };
+        creditToken: string;
+      };
+      expect(offerA).toMatchObject({
+        trigger: 'first_call_return_credit',
+        variant: 'A',
+        ttlDays: 7,
+        maxCreditUSDC: '$0.008',
+        recommendedBundle: 'POST /api/v1/bundle/prospect-enrich',
+        recommendedBundlePriceUSDC: '$0.05',
+        secondaryBundle: 'POST /api/v1/bundle/recon',
+        recommendedBundleExampleBody: { emails: ['jane@stripe.com'], domain: 'stripe.com' },
+      });
+      expect(offerA.nextStepPrompt).toContain('POST /api/v1/bundle/prospect-enrich');
+      expect(offerA.nextStepPrompt).toContain('jane@stripe.com');
+
+      // Variant A credit ($0.008) CAN be redeemed on another /api/v1/enrich/email call ($0.008)
+      const redeemA = await fetch(`${base}/api/v1/enrich/email/cto@stripe.com`, {
+        headers: { 'x-retention-credit': offerA.creditToken },
+      });
+      expect(redeemA.status).toBe(200);
+      expect(redeemA.headers.get(RETENTION_CREDIT_REDEEMED_HEADER)).toBe('true');
+      const repeatOfferA = JSON.parse(redeemA.headers.get(RETENTION_OFFER_HEADER)!) as {
+        trigger: string;
+        sessionCalls: number;
+        recommendedBundle: string;
+        nextStepPrompt: string;
+      };
+      expect(repeatOfferA).toMatchObject({
+        trigger: 'repeat_agent_bundle_discount',
+        sessionCalls: 2,
+        recommendedBundle: 'POST /api/v1/bundle/prospect-enrich',
+      });
+      expect(repeatOfferA.nextStepPrompt).toContain('cto@stripe.com');
+
+      // Variant B single-call exit on /api/v1/enrich/email/founder@linear.app -> $0.02 / 3d credit
+      const resB = await fetch(`${base}/api/v1/enrich/email/founder@linear.app`, {
+        headers: { 'payment-signature': fakeX402PaymentHeader(walletB) },
+      });
+      expect(resB.status).toBe(200);
+      expect(resB.headers.get(RETENTION_EXPERIMENT_HEADER)).toContain('variant=B');
+      expect(resB.headers.get(RETENTION_EXPERIMENT_HEADER)).toContain('max-credit-usdc=0.02');
+      expect(resB.headers.get(RETENTION_EXPERIMENT_HEADER)).toContain('ttl-days=3');
+      const offerB = JSON.parse(resB.headers.get(RETENTION_OFFER_HEADER)!) as {
+        variant: string;
+        ttlDays: number;
+        maxCreditUSDC: string;
+        recommendedBundle: string;
+        recommendedBundleExampleBody: { emails: string[]; domain: string };
+        creditToken: string;
+      };
+      expect(offerB).toMatchObject({
+        variant: 'B',
+        ttlDays: 3,
+        maxCreditUSDC: '$0.02',
+        recommendedBundle: 'POST /api/v1/bundle/prospect-enrich',
+        recommendedBundleExampleBody: { emails: ['founder@linear.app'], domain: 'linear.app' },
+      });
+
+      // Variant B credit ($0.02) redeems on /api/v1/ticker-brief/NVDA ($0.02)
+      const redeemB = await fetch(`${base}/api/v1/ticker-brief/NVDA`, {
+        headers: { 'x-retention-credit': offerB.creditToken },
+      });
+      expect(redeemB.status).toBe(200);
+      expect(redeemB.headers.get(RETENTION_CREDIT_REDEEMED_HEADER)).toBe('true');
+
+      // Paid call with opaque header (no extractable agent ID) still injects bundle-only X-Retention-Offer without minting a credit
+      const opaqueRes = await fetch(`${base}/api/v1/enrich/email/ops@vercel.com`, {
+        headers: { 'x-payment': 'opaque-non-json-token' },
+      });
+      expect(opaqueRes.status).toBe(200);
+      expect(opaqueRes.headers.get(RETENTION_CREDIT_TOKEN_HEADER)).toBeNull();
+      const opaqueOffer = JSON.parse(opaqueRes.headers.get(RETENTION_OFFER_HEADER)!) as {
+        trigger: string;
+        recommendedBundle: string;
+        recommendedBundleExampleBody: { emails: string[]; domain: string };
+      };
+      expect(opaqueOffer).toMatchObject({
+        trigger: 'bundle_upgrade_offer',
+        recommendedBundle: 'POST /api/v1/bundle/prospect-enrich',
+        recommendedBundleExampleBody: { emails: ['ops@vercel.com'], domain: 'vercel.com' },
+      });
+
+      // Verify telemetry records both /api/v1/enrich/email mints and redemptions
+      const stats = getRetentionTelemetry();
+      expect(stats.byEntryEndpoint['/api/v1/enrich/email']).toEqual({
+        minted: 2,
+        redeemed: 2,
+        redemptionRatePct: 100,
+      });
+      expect(stats.byRedeemedEndpoint['/api/v1/enrich/email']).toBe(1);
+      expect(stats.byRedeemedEndpoint['/api/v1/ticker-brief']).toBe(1);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    }
+  });
+
+  it('mints automated 25% bundle-shift discount tokens on call #1, quotes dynamic x402 prices, redeems once on 2xx, and blocks replay', async () => {
+    const paywallSpy = vi.fn((req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (req.headers['x-payment'] || req.headers['payment-signature']) {
+        next();
+        return;
+      }
+      res.status(402).json({ error: 'Payment required' });
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use(retentionTriggersHeader);
+
+    app.get(
+      '/api/v1/company/:domain',
+      createBillingMiddleware('GET /api/v1/company/:domain', paywallSpy),
+      (req, res) => res.json({ domain: req.params.domain })
+    );
+    app.post(
+      '/api/v1/bundle/prospect-enrich',
+      createBillingMiddleware(
+        'POST /api/v1/bundle/prospect-enrich',
+        paywallSpy,
+        ProspectEnrichBundleRequestSchema
+      ),
+      (req, res) => res.json({ emails: req.body.emails, ok: true })
+    );
+    app.post(
+      '/api/v1/bundle/recon',
+      createBillingMiddleware('POST /api/v1/bundle/recon', paywallSpy),
+      (_req, res) => res.json({ ok: true })
+    );
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Bind failed');
+    const base = `http://127.0.0.1:${addr.port}`;
+    const wallet = '0xbundle1234567890abcdef1234567890abcdef12';
+
+    try {
+      // 1. First-time caller hits /api/v1/company/stripe.com -> receives X-Bundle-Discount-Token (25% off)
+      const firstCall = await fetch(`${base}/api/v1/company/stripe.com`, {
+        headers: { 'x-payment': fakeX402PaymentHeader(wallet) },
+      });
+      expect(firstCall.status).toBe(200);
+      const bundleToken = firstCall.headers.get(BUNDLE_DISCOUNT_TOKEN_HEADER);
+      expect(bundleToken).toBeTruthy();
+      expect(firstCall.headers.get(X402_DISCOUNT_HEADER)).toContain('bundle-shift-discount-pct=25');
+      const offer = JSON.parse(firstCall.headers.get(RETENTION_OFFER_HEADER)!) as {
+        bundleDiscountToken: string;
+        bundleDiscountHeader: string;
+        bundleShiftDiscountPct: number;
+        bundleDiscountPrices: Record<string, string>;
+      };
+      expect(offer).toMatchObject({
+        bundleDiscountToken: bundleToken,
+        bundleDiscountHeader: 'X-Bundle-Discount',
+        bundleShiftDiscountPct: 25,
+        bundleDiscountPrices: {
+          'POST /api/v1/bundle/prospect-enrich': '$0.0375',
+          'POST /api/v1/bundle/recon': '$0.09',
+        },
+      });
+
+      // 2. Bundle discount token cannot be abused as a free X-Retention-Credit token
+      expect(await verifyAndConsumeRetentionCredit(bundleToken!, wallet)).toEqual({
+        valid: false,
+        reason: 'invalid_claims',
+      });
+
+      // 3. Dynamic x402 route pricing lowers bundle prices by 25% when token is valid, keeps list price otherwise
+      const dynamicConfigs = withFacilitatorUrl(routeConfigs);
+      const prospectAccept = Array.isArray(dynamicConfigs['POST /api/v1/bundle/prospect-enrich'].accepts)
+        ? dynamicConfigs['POST /api/v1/bundle/prospect-enrich'].accepts[0]
+        : dynamicConfigs['POST /api/v1/bundle/prospect-enrich'].accepts;
+      const reconAccept = Array.isArray(dynamicConfigs['POST /api/v1/bundle/recon'].accepts)
+        ? dynamicConfigs['POST /api/v1/bundle/recon'].accepts[0]
+        : dynamicConfigs['POST /api/v1/bundle/recon'].accepts;
+      expect(typeof prospectAccept.price).toBe('function');
+      expect(typeof reconAccept.price).toBe('function');
+
+      const priceFnProspect = prospectAccept.price as (ctx: { adapter: { getHeader: (k: string) => string | undefined } }) => Promise<string>;
+      const priceFnRecon = reconAccept.price as (ctx: { adapter: { getHeader: (k: string) => string | undefined } }) => Promise<string>;
+
+      // Without token -> list prices ($0.05 / $0.12)
+      expect(await priceFnProspect({ adapter: { getHeader: () => undefined } })).toBe('$0.05');
+      expect(await priceFnRecon({ adapter: { getHeader: () => undefined } })).toBe('$0.12');
+
+      // With valid token -> 25% off ($0.0375 / $0.09)
+      const validHeaderMap = (k: string) =>
+        k === 'x-bundle-discount' ? bundleToken! : k === 'x-agent-address' ? wallet : undefined;
+      expect(await priceFnProspect({ adapter: { getHeader: validHeaderMap } })).toBe('$0.0375');
+      expect(await priceFnRecon({ adapter: { getHeader: validHeaderMap } })).toBe('$0.09');
+
+      // Wrong agent address -> falls back to full list price
+      const wrongAgentMap = (k: string) =>
+        k === 'x-bundle-discount' ? bundleToken! : k === 'x-agent-address' ? '0xotheragent' : undefined;
+      expect(await priceFnProspect({ adapter: { getHeader: wrongAgentMap } })).toBe('$0.05');
+
+      // 4. Unpaid 402 probe with X-Bundle-Discount returns eligible status WITHOUT burning the nonce
+      const probe = await fetch(`${base}/api/v1/bundle/prospect-enrich`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-bundle-discount': bundleToken!,
+          'x-agent-address': wallet,
+        },
+        body: JSON.stringify({ emails: ['jane@stripe.com'] }),
+      });
+      expect(probe.status).toBe(402);
+      expect(probe.headers.get(BUNDLE_DISCOUNT_STATUS_HEADER)).toBe('eligible');
+      expect(probe.headers.get(X402_DISCOUNT_HEADER)).toContain('bundle-shift-eligible=1');
+      expect(probe.headers.get(X402_DISCOUNT_HEADER)).toContain('discounted-usdc=0.0375');
+
+      // 5. Malformed paid body returns 400 WITHOUT consuming the discount token
+      const badPaid = await fetch(`${base}/api/v1/bundle/prospect-enrich`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-payment': fakeX402PaymentHeader(wallet),
+          'x-bundle-discount': bundleToken!,
+        },
+        body: JSON.stringify({ emails: [] }),
+      });
+      expect(badPaid.status).toBe(400);
+      expect(badPaid.headers.get(BUNDLE_DISCOUNT_APPLIED_HEADER)).toBeNull();
+
+      // 6. Valid paid retry on POST /api/v1/bundle/prospect-enrich redeems token once on 2xx
+      const paidBundle = await fetch(`${base}/api/v1/bundle/prospect-enrich`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-payment': fakeX402PaymentHeader(wallet),
+          'x-bundle-discount': bundleToken!,
+        },
+        body: JSON.stringify({ emails: ['jane@stripe.com'], domain: 'stripe.com' }),
+      });
+      expect(paidBundle.status).toBe(200);
+      expect(paidBundle.headers.get(BUNDLE_DISCOUNT_APPLIED_HEADER)).toBe('true');
+      expect(paidBundle.headers.get(BUNDLE_DISCOUNT_STATUS_HEADER)).toBe('redeemed');
+      expect(paidBundle.headers.get(X402_DISCOUNT_HEADER)).toContain('bundle-discount-redeemed=1');
+      expect(paidBundle.headers.get(X402_DISCOUNT_HEADER)).toContain('paid-usdc=0.0375');
+
+      // 7. Replaying consumed token fails verification, returns already_used, and reverts price to $0.05
+      expect(
+        await resolveBundleShiftX402Price('POST /api/v1/bundle/prospect-enrich', '$0.05', {
+          adapter: { getHeader: validHeaderMap },
+        })
+      ).toBe('$0.05');
+
+      const replay = await fetch(`${base}/api/v1/bundle/prospect-enrich`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-bundle-discount': bundleToken!,
+          'x-agent-address': wallet,
+        },
+        body: JSON.stringify({ emails: ['jane@stripe.com'] }),
+      });
+      expect(replay.status).toBe(402);
+      expect(replay.headers.get(BUNDLE_DISCOUNT_STATUS_HEADER)).toBe('already_used');
+
+      // 8. Presenting bundle token on a non-bundle route is marked route_not_eligible
+      const wrongRoute = await fetch(`${base}/api/v1/company/vercel.com`, {
+        headers: { 'x-bundle-discount': bundleToken! },
+      });
+      expect(wrongRoute.status).toBe(402);
+      expect(wrongRoute.headers.get(BUNDLE_DISCOUNT_STATUS_HEADER)).toBe('route_not_eligible');
+
+      // 9. Expired token is rejected cleanly
+      const expiredBundle = mintBundleDiscountToken(wallet, {
+        nowMs: Date.now() - 8 * 86_400 * 1000,
+      });
+      expect(
+        await verifyBundleDiscountToken(expiredBundle.token, {
+          expectedAgentId: wallet,
+          routeKey: 'POST /api/v1/bundle/recon',
+        })
+      ).toMatchObject({ valid: false, reason: 'expired' });
+
+      // 10. Live telemetry tracks bundle-shift mints, redemptions, savings granted, and rejections
+      const stats = getRetentionTelemetry();
+      expect(stats.bundleDiscounts).toMatchObject({
+        experimentId: 'first_call_bundle_shift_v1',
+        discountPct: 25,
+        minted: 1,
+        redeemed: 1,
+        rejected: 2,
+        redemptionRatePct: 100,
+        totalDiscountGrantedUsd: 0.0125,
+        byEntryEndpoint: {
+          '/api/v1/company': { minted: 1, redeemed: 1, redemptionRatePct: 100 },
+        },
+        byBundleEndpoint: {
+          '/api/v1/bundle/prospect-enrich': 1,
+        },
+      });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    }
+  });
 });
 
 describe('Sub-50ms cache optimizations & observability', () => {
@@ -751,6 +1135,80 @@ describe('Upstream provider telemetry & X-Data-Provider header', () => {
       expect(second.headers.get('x-cache')).toBe('HIT-L1');
     } finally {
       await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    }
+  });
+
+  it('verifies Alpha Vantage commercial-safe fallback chain (Finviz -> Yahoo RSS -> Google News RSS -> lexicon scorer)', async () => {
+    const status = getSentimentProviderStatus();
+    expect(status.commercialSafeFallbacksActive).toBe(true);
+    expect(status.commercialSafeFallbacks).toEqual([
+      'finviz',
+      'yahoo_rss',
+      'google_rss',
+      'lexicon_scorer',
+    ]);
+
+    expect(
+      scoreHeadlinesLexicon([
+        'NVDA beats earnings expectations as AI chip demand surges to record high',
+        'Analysts upgrade NVDA citing strong growth and bullish momentum',
+      ])
+    ).toBeGreaterThan(0.5);
+    expect(
+      scoreHeadlinesLexicon([
+        'Company misses revenue forecast, faces lawsuit and layoffs amid weak demand',
+      ])
+    ).toBeLessThan(-0.5);
+
+    const prevAvKey = process.env.ALPHA_VANTAGE_API_KEY;
+    const prevGeminiKey = process.env.GEMINI_API_KEY;
+    process.env.ALPHA_VANTAGE_API_KEY = 'test-av-key';
+    delete process.env.GEMINI_API_KEY;
+
+    const axiosSpy = vi.spyOn(axios, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('alphavantage.co')) {
+        // Simulate Alpha Vantage rate-limit / empty feed response
+        return { data: { Note: 'API call frequency exceeded' } } as never;
+      }
+      if (url.includes('finviz.com')) {
+        // Simulate Finviz 404 (e.g. crypto ticker BTC)
+        throw new Error('404 Not Found');
+      }
+      if (url.includes('feeds.finance.yahoo.com')) {
+        // Simulate empty Yahoo RSS feed
+        return { data: '<rss><channel></channel></rss>' } as never;
+      }
+      if (url.includes('news.google.com/rss')) {
+        return {
+          data: `<?xml version="1.0" encoding="UTF-8"?>
+            <rss><channel>
+              <item><title>Bitcoin surges to record high on strong institutional gains - Reuters</title><link>https://example.com/1</link><source>Reuters</source></item>
+              <item><title>BTC rally continues with bullish breakout and expansion - Bloomberg</title><link>https://example.com/2</link><source>Bloomberg</source></item>
+            </channel></rss>`,
+        } as never;
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    try {
+      const result = await getSentimentData({} as express.Request, 'BTC');
+      expect(result.ticker).toBe('BTC');
+      expect(result.label).toBe('bullish');
+      expect(result.score).toBeGreaterThan(0.5);
+      expect(result.volume).toBe(2);
+      expect(result.sources).toBe(2);
+
+      const providerSummary = getProviderTelemetrySummary();
+      expect(providerSummary.find((p) => p.provider === 'alpha_vantage')?.errors).toBe(1);
+      expect(providerSummary.find((p) => p.provider === 'finviz')?.errors).toBe(1);
+      expect(providerSummary.find((p) => p.provider === 'yahoo_rss')?.errors).toBe(1);
+      expect(providerSummary.find((p) => p.provider === 'google_rss')?.successes).toBe(1);
+    } finally {
+      axiosSpy.mockRestore();
+      if (prevAvKey === undefined) delete process.env.ALPHA_VANTAGE_API_KEY;
+      else process.env.ALPHA_VANTAGE_API_KEY = prevAvKey;
+      if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGeminiKey;
     }
   });
 });
