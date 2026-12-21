@@ -9,12 +9,12 @@ export const PRICING = {
   NEWS:         '3000',         // $0.003
   EXTRACT:      '4000',         // $0.004
   TICKER_BRIEF: '20000',        // $0.02
-  PROSPECT:     '40000',        // $0.04
+  PROSPECT:     '50000',        // $0.05
   COMPETITOR:  '100000',        // $0.10
 
   // Discounted Multi-Endpoint Workflow Bundles
-  BUNDLE_PROSPECT_ENRICH: '50000', // $0.05 (prospect $0.04 + up to 5 email enrichments $0.04 = up to $0.08 standalone)
-  BUNDLE_RECON:          '120000', // $0.12 (prospect $0.04 + competitor $0.10 + up to 5 email enrichments = $0.148–$0.18 standalone)
+  BUNDLE_PROSPECT_ENRICH: '50000', // $0.05 (prospect $0.05 + up to 5 email enrichments $0.04 = up to $0.09 standalone)
+  BUNDLE_RECON:          '120000', // $0.12 (prospect $0.05 + competitor $0.10 + up to 5 email enrichments = $0.158–$0.19 standalone)
 
   // Sub-agents
   CONTRACT_ANALYZER: '100000', // $0.10

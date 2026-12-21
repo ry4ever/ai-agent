@@ -90,7 +90,7 @@ const TARGETS: SeedTarget[] = [
     label: 'Prospect dossier (stripe.com)',
     method: 'POST',
     path: '/api/v1/prospect',
-    priceUsd: 0.04,
+    priceUsd: 0.05,
     unlisted: true,
     body: { domain: 'stripe.com', goal: 'Introduce automated API billing for AI agents' },
   },

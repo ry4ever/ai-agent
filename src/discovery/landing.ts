@@ -544,7 +544,7 @@ aiscale-pay prospect-enrich jane@stripe.com,cto@stripe.com <span class="dim"># $
 
 <span class="dim"># High-value composite dossiers &amp; sub-agents</span>
 aiscale-pay ticker-brief NVDA                 <span class="dim"># $0.02</span>
-aiscale-pay prospect jane@stripe.com          <span class="dim"># $0.04</span>
+aiscale-pay prospect jane@stripe.com          <span class="dim"># $0.05</span>
 aiscale-pay competitor stripe.com             <span class="dim"># $0.10</span>
 aiscale-pay code --file ./src/app.ts          <span class="dim"># $0.05</span>
 aiscale-pay contract --url contract.pdf       <span class="dim"># $0.10</span>

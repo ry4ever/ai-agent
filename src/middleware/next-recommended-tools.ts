@@ -160,7 +160,7 @@ export function getNextRecommendedToolsForRequest(
         if (item.tool === 'build_prospect_dossier') {
           return {
             ...item,
-            when: `Generate pain points, personalization hooks, and a ready-to-send outreach opener for ${email} ($0.04).`,
+            when: `Generate pain points, personalization hooks, and a ready-to-send outreach opener for ${email} ($0.05).`,
           };
         }
         return item;

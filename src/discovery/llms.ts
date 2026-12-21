@@ -64,8 +64,8 @@ Execute multi-endpoint reconnaissance workflows in a single discounted settlemen
 
 | Bundle Endpoint | Bundle Price | Standalone Equivalent | Built-in Savings | First-Time \`X-Bundle-Discount\` (25% off) |
 | --- | --- | --- | --- | --- |
-| \`POST /api/v1/bundle/prospect-enrich\` | **$0.05** | up to $0.080 (prospect $0.04 + 5x email $0.04) | **Save up to 38%** | **$0.0375** (up to 53% off standalone) |
-| \`POST /api/v1/bundle/recon\` | **$0.12** | $0.148–$0.180 (prospect + competitor + 5x email) | **Save up to 33%** | **$0.09** (up to 50% off standalone) |
+| \`POST /api/v1/bundle/prospect-enrich\` | **$0.05** | up to $0.090 (prospect $0.05 + 5x email $0.04) | **Save up to 38%** | **$0.0375** (up to 58% off standalone) |
+| \`POST /api/v1/bundle/recon\` | **$0.12** | $0.158–$0.190 (prospect + competitor + 5x email) | **Save up to 33%** | **$0.09** (up to 53% off standalone) |
 
 ${bundles.map(line).join('\n')}
 

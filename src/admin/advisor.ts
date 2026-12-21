@@ -69,7 +69,7 @@ Rules:
 
 const ALREADY_SHIPPED_CAPABILITIES = [
   'Discounted workflow bundles live: POST /api/v1/bundle/prospect-enrich ($0.05, prospect + up to 5 email enrichments, save up to 38%) and POST /api/v1/bundle/recon ($0.12, prospect + up to 5 email enrichments + competitor battlecard, save up to 33%)',
-  'Composite dossiers live: GET /api/v1/ticker-brief/:ticker ($0.02), POST /api/v1/prospect ($0.04), POST /api/v1/competitor ($0.10)',
+  'Composite dossiers live: GET /api/v1/ticker-brief/:ticker ($0.02), POST /api/v1/prospect ($0.05), POST /api/v1/competitor ($0.10)',
   'Bundled workflow tools (run_account_recon_bundle, run_prospect_enrich_bundle) and composite tools (get_ticker_brief, build_prospect_dossier, build_competitor_dossier) featured at top of MCP_TOOLS and /llms.txt',
   'X-Next-Recommended-Tools HTTP response header stamped on all 2xx /api/v1/* responses (and documented in OpenAPI) to guide agents into higher-tier bundles and composites',
   'Upsell suggestedNext hints live on GET /api/v1/sentiment/:ticker, GET /api/v1/company/:domain, and GET /api/v1/enrich/email/:email',
@@ -320,12 +320,12 @@ export function buildHeuristicProposal(
     expected_impact: '+40–80% lift in Average Order Value (AOV)',
     rationale:
       kpis.avg_order_value_usd !== null && kpis.avg_order_value_usd < 0.02
-        ? `Current AOV is $${kpis.avg_order_value_usd.toFixed(4)}, heavily weighted toward sub-cent data endpoints. Composite services (/api/v1/ticker-brief at $0.02, /api/v1/prospect at $0.04, /api/v1/competitor at $0.10) yield 5x–50x more revenue per settlement.`
-        : `Composite dossiers (/api/v1/ticker-brief at $0.02, /api/v1/prospect at $0.04, /api/v1/competitor at $0.10) and deep sub-agents ($0.05–$0.15) deliver the highest absolute profit per call and saw ${compositeRequests} calls this window.`,
+        ? `Current AOV is $${kpis.avg_order_value_usd.toFixed(4)}, heavily weighted toward sub-cent data endpoints. Composite services (/api/v1/ticker-brief at $0.02, /api/v1/prospect at $0.05, /api/v1/competitor at $0.10) yield 5x–50x more revenue per settlement.`
+        : `Composite dossiers (/api/v1/ticker-brief at $0.02, /api/v1/prospect at $0.05, /api/v1/competitor at $0.10) and deep sub-agents ($0.05–$0.15) deliver the highest absolute profit per call and saw ${compositeRequests} calls this window.`,
     action_steps: [
       'Measure conversion from /api/v1/sentiment and /api/v1/company suggestedNext hints into composite dossiers by auditing multi-endpoint wallet sessions.',
       'Test batch or multi-entity variants (e.g., multi-ticker watchlist brief or batch prospect enrichment) to lift per-settlement value above $0.10.',
-      'Promote /api/v1/competitor ($0.10) and /api/v1/prospect ($0.04) with verified mainnet seed calls and targeted external MCP/Bazaar directory listings.',
+      'Promote /api/v1/competitor ($0.10) and /api/v1/prospect ($0.05) with verified mainnet seed calls and targeted external MCP/Bazaar directory listings.',
     ],
     target_endpoints: ['/api/v1/ticker-brief', '/api/v1/prospect', '/api/v1/competitor', '/api/v1/research'],
   });

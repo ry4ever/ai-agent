@@ -167,9 +167,9 @@ export function calculateBundlePricing(params: {
 /**
  * POST /api/v1/bundle/prospect-enrich ($0.05 USDC)
  *
- * Discounted composite bundle combining POST /api/v1/prospect ($0.04) with
+ * Discounted composite bundle combining POST /api/v1/prospect ($0.05) with
  * up to 5 parallel GET /api/v1/enrich/email/:email ($0.008 each) lookups in a
- * single settlement. Standalone value: $0.048–$0.080 (save up to 38%).
+ * single settlement. Standalone value: $0.058–$0.090 (save up to 44%).
  */
 export async function prospectEnrichBundleHandler(req: Request, res: Response): Promise<void> {
   const parseResult = ProspectEnrichBundleRequestSchema.safeParse(req.body);
@@ -244,11 +244,11 @@ export async function prospectEnrichBundleHandler(req: Request, res: Response): 
  * POST /api/v1/bundle/recon ($0.12 USDC)
  *
  * Full multi-endpoint Account Reconnaissance Bundle combining:
- *   - POST /api/v1/prospect ($0.04)
+ *   - POST /api/v1/prospect ($0.05)
  *   - GET /api/v1/enrich/email/:email (up to 5 contacts × $0.008)
  *   - POST /api/v1/competitor ($0.10)
  *
- * Standalone value: $0.140–$0.180 → $0.12 package rate (14%–33% discount).
+ * Standalone value: $0.150–$0.190 → $0.12 package rate (20%–37% discount).
  */
 export async function reconBundleHandler(req: Request, res: Response): Promise<void> {
   const parseResult = ReconBundleRequestSchema.safeParse(req.body);

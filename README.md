@@ -39,7 +39,7 @@ Restart your client, then ask it to `list_services` to discover everything avail
 | `run_account_recon_bundle` | **Discounted bundle (save up to 33%):** prospect dossier + up to 5 email enrichments + competitor battlecard | $0.12 |
 | `run_prospect_enrich_bundle` | **Discounted bundle (save up to 38%):** enrich up to 5 emails + full B2B prospect dossier | $0.05 |
 | `get_ticker_brief` | All-in-one ticker sentiment + news + catalysts + risks + executive brief | $0.02 |
-| `build_prospect_dossier` | B2B lead dossier: contact + company + tech stack + news + outreach opener | $0.04 |
+| `build_prospect_dossier` | B2B lead dossier: contact + company + tech stack + news + outreach opener | $0.05 |
 | `build_competitor_dossier` | Competitor battlecard: company + pricing page extraction + news + SWOT | $0.10 |
 | `review_code` | OWASP Top 10 security & quality review for PR diffs and files | $0.05 |
 | `analyze_contract` | Clause-level NDA/MSA/SaaS risk audit (PDF URL or raw text) | $0.10 |

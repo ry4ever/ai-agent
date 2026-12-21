@@ -76,7 +76,7 @@ const SERVICES: Record<string, ServiceDef> = {
   prospect: {
     method: 'POST',
     path: () => '/api/v1/prospect',
-    price: '$0.04',
+    price: '$0.05',
     argName: 'email-or-domain',
     description: 'B2B prospect dossier from email or domain',
   },
@@ -139,7 +139,7 @@ function showHelp(): void {
     news      <query>      News summary ($0.003)       e.g: "AI agents"
     extract   <url>        Data extraction ($0.004)    e.g: https://example.com
     ticker-brief <ticker>  Composite ticker brief ($0.02) e.g: NVDA
-    prospect <email|domain> B2B prospect dossier ($0.04)  e.g: jane@stripe.com
+    prospect <email|domain> B2B prospect dossier ($0.05)  e.g: jane@stripe.com
     competitor <domain>     Competitor dossier ($0.10)    e.g: stripe.com
     prospect-enrich <e1,e2> Prospect + up to 5 email bundle ($0.05, save up to 38%)
     recon <email|domain>    Full account recon bundle ($0.12, save up to 33%)

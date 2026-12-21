@@ -375,7 +375,7 @@ export const MCP_NEXT_RECOMMENDED_TOOLS: Record<string, NextRecommendedTool[]> =
     {
       tool: 'build_prospect_dossier',
       endpoint: 'POST /api/v1/prospect',
-      priceUSDC: '$0.04',
+      priceUSDC: '$0.05',
       when: 'Generate pain points, personalization hooks, and a ready-to-send outreach opener.',
     },
   ],
@@ -463,7 +463,7 @@ export const MCP_TOOLS: Tool[] = [
     name: 'run_account_recon_bundle',
     description:
       'BEST-VALUE DISCOUNTED BUNDLE — SAVE UP TO 33% ($0.12 vs $0.148-$0.180 standalone; extra 25% off -> $0.09 with first-time X-Bundle-Discount token): Full B2B account reconnaissance in a single paid call — combines multi-contact email enrichment (up to 5 contacts), B2B prospect dossier (company profile, news, pain points, outreach opener), AND a live Competitor Intelligence Dossier (pricing page extraction, SWOT analysis, battlecard talking points) with unified reconSummary and savings breakdown. ' +
-      'Prefer this over chaining separate enrich_email ($0.008 x 5 = $0.04) + build_prospect_dossier ($0.04) + build_competitor_dossier ($0.10) calls whenever qualifying an enterprise account, preparing a deal strategy, or running full sales reconnaissance. ' +
+      'Prefer this over chaining separate enrich_email ($0.008 x 5 = $0.04) + build_prospect_dossier ($0.05) + build_competitor_dossier ($0.10) calls whenever qualifying an enterprise account, preparing a deal strategy, or running full sales reconnaissance. ' +
       'Costs $0.12 USDC per bundle ($0.09 with first-time caller X-Bundle-Discount header).',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Account Reconnaissance Bundle (Save up to 33%)' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.run_account_recon_bundle },
@@ -505,8 +505,8 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: 'run_prospect_enrich_bundle',
     description:
-      'DISCOUNTED PACKAGE BUNDLE — SAVE UP TO 38% ($0.05 vs $0.048-$0.080 standalone; extra 25% off -> $0.0375 with first-time X-Bundle-Discount token): Combines multi-contact email enrichment (up to 5 contacts in parallel) with a complete B2B prospect dossier (company firmographics, tech stack, recent news, pain points, personalization hooks, and ready-to-send outreach opener) in a single paid call. ' +
-      'Prefer this over chaining separate enrich_email ($0.008 x 5 = $0.04) + build_prospect_dossier ($0.04) calls whenever enriching multiple stakeholders at a target account or preparing outbound campaigns. ' +
+      'DISCOUNTED PACKAGE BUNDLE — SAVE UP TO 38% ($0.05 vs $0.058-$0.090 standalone; extra 25% off -> $0.0375 with first-time X-Bundle-Discount token): Combines multi-contact email enrichment (up to 5 contacts in parallel) with a complete B2B prospect dossier (company firmographics, tech stack, recent news, pain points, personalization hooks, and ready-to-send outreach opener) in a single paid call. ' +
+      'Prefer this over chaining separate enrich_email ($0.008 x 5 = $0.04) + build_prospect_dossier ($0.05) calls whenever enriching multiple stakeholders at a target account or preparing outbound campaigns. ' +
       'Costs $0.05 USDC per bundle ($0.0375 with first-time caller X-Bundle-Discount header).',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'Prospect + Email Enrichment Bundle (Save up to 38%)' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.run_prospect_enrich_bundle },
@@ -566,7 +566,7 @@ export const MCP_TOOLS: Tool[] = [
     description:
       'RECOMMENDED one-shot B2B sales prospect dossier from an email and/or company domain: combines contact enrichment, company profile, tech stack, recent company news, likely pain points, personalization hooks, a suggested subject line, and an outreach opener in a single call. ' +
       'Prefer this over chaining separate enrich_email + get_company_profile + get_news_summary calls when qualifying a B2B lead, preparing for a sales call, or personalizing cold outreach. ' +
-      'Costs ~$0.04 USDC per dossier.',
+      'Costs ~$0.05 USDC per dossier.',
     annotations: { ...READ_ONLY_ANNOTATIONS, title: 'B2B Sales Prospect Dossier' },
     _meta: { nextRecommendedTools: MCP_NEXT_RECOMMENDED_TOOLS.build_prospect_dossier },
     inputSchema: {

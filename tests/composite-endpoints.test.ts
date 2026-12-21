@@ -341,9 +341,9 @@ describe('POST /api/v1/bundle/prospect-enrich', () => {
     expect(body.dossier.suggestedSubjectLine).toContain('Stripe');
     expect(body.bundlePricing).toEqual({
       bundlePriceUSD: 0.05,
-      standalonePriceUSD: 0.056,
-      savingsUSD: 0.006,
-      savingsPct: 10.7,
+      standalonePriceUSD: 0.066,
+      savingsUSD: 0.016,
+      savingsPct: 24.2,
       includedEndpoints: [
         'POST /api/v1/prospect',
         'GET /api/v1/enrich/email/:email',
@@ -413,12 +413,12 @@ describe('POST /api/v1/bundle/recon', () => {
       threatLevel: body.competitor.dossier.threatLevel,
     });
     expect(body.reconSummary.recommendedWinningAngle.length).toBeGreaterThan(0);
-    // Standalone: $0.04 (prospect) + 2*$0.008 (enrich) + $0.10 (competitor) = $0.156 vs $0.12 bundle
+    // Standalone: $0.05 (prospect) + 2*$0.008 (enrich) + $0.10 (competitor) = $0.166 vs $0.12 bundle
     expect(body.bundlePricing).toEqual({
       bundlePriceUSD: 0.12,
-      standalonePriceUSD: 0.156,
-      savingsUSD: 0.036,
-      savingsPct: 23.1,
+      standalonePriceUSD: 0.166,
+      savingsUSD: 0.046,
+      savingsPct: 27.7,
       includedEndpoints: [
         'POST /api/v1/prospect',
         'GET /api/v1/enrich/email/:email',
