@@ -28,6 +28,7 @@ import {
   type ZeroClickRequest,
 } from './middleware/zeroclick-billing';
 import {
+  zeroClickAgentify,
   zeroClickLinkHeader,
   zeroClickMarkdownNegotiation,
 } from './middleware/zeroclick-site';
@@ -142,6 +143,7 @@ app.use(nextRecommendedToolsHeader);
 app.use(retentionTriggersHeader);
 app.use(rateLimitByAgent);
 app.use(zeroClickLinkHeader);
+app.use(zeroClickAgentify);
 app.use(zeroClickMarkdownNegotiation);
 
 // --- Discovery / utility (no paywall) ---

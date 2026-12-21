@@ -1,5 +1,183 @@
-import type { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction, RequestHandler } from 'express';
+import type { AgentifyClient } from '@zeroclickai/sellers' with { 'resolution-mode': 'import' };
 import { buildLlmsTxt } from '../discovery/llms';
+import { ZEROCLICK_DEFAULT_SELLER_ID } from '../config/zeroclick';
+import { getZeroClickSeller } from './zeroclick-billing';
+import { logger } from './logger';
+
+type SellersModule = typeof import('@zeroclickai/sellers', {
+  with: { 'resolution-mode': 'import' },
+});
+
+let _sellersModPromise: Promise<SellersModule> | null = null;
+function loadSellers(): Promise<SellersModule> {
+  if (!_sellersModPromise) {
+    _sellersModPromise = import('@zeroclickai/sellers');
+  }
+  return _sellersModPromise;
+}
+
+const AGENTIFY_PASSTHROUGH_HEADER = 'x-aiscale-agentify-passthrough';
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+/**
+ * Resolves the canonical public HTTPS URL for a page request so ZeroClick
+ * Agentify always converts the public marketing URL (e.g. https://agents.aiscale.pro/)
+ * even when Express runs behind a reverse proxy or localhost health/test port.
+ */
+export function resolvePublicPageUrl(req: Request): string {
+  const configuredBase = (process.env.AGENT_URL ?? 'https://agents.aiscale.pro').trim();
+  const hostHeader = req.get('host')?.trim();
+  if (hostHeader) {
+    const hostname = hostHeader.split(':')[0].toLowerCase();
+    if (hostname && !LOCAL_HOSTS.has(hostname) && !hostname.endsWith('.internal')) {
+      return `https://${hostHeader}${req.originalUrl}`;
+    }
+  }
+  return new URL(req.originalUrl || '/', configuredBase).toString();
+}
+
+function buildWebGetRequest(req: Request, publicUrl: string): globalThis.Request {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (typeof value === 'string') {
+      headers.set(key, value);
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        headers.append(key, item);
+      }
+    }
+  }
+  return new globalThis.Request(publicUrl, { method: 'GET', headers });
+}
+
+export interface ZeroClickAgentifyOptions {
+  /** Override ZeroClick seller ID (defaults to ZEROCLICK_SELLER_ID env or sel_d8v4aIt8I03GnNoEiheTj). */
+  sellerId?: string;
+  /** Optional injected AgentifyClient (for unit tests). */
+  client?: AgentifyClient | null;
+  /** Optional custom public URL resolver. */
+  resolveUrl?: (req: Request) => string;
+  /** Optional error observer for the fail-open path. */
+  onError?: (error: unknown, req: Request) => void;
+}
+
+async function resolveAgentifyClient(
+  options?: ZeroClickAgentifyOptions
+): Promise<AgentifyClient | null> {
+  if (options && 'client' in options) {
+    return options.client ?? null;
+  }
+
+  const agentifyKey = process.env.ZEROCLICK_AGENTIFY_KEY?.trim();
+  if (!agentifyKey) {
+    return null;
+  }
+
+  // Prefer the shared SellerClient when full ZeroClick billing credentials are set
+  const seller = await getZeroClickSeller().catch(() => null);
+  if (seller) {
+    return seller;
+  }
+
+  // Standalone fallback when ZEROCLICK_AGENTIFY_KEY is set without full billing keys
+  const { fetchAgentifyMarkdown } = await loadSellers();
+  const apiBaseUrl = process.env.ZEROCLICK_API_BASE_URL?.trim();
+  return {
+    fetchAgentifyMarkdown: (url, opts = {}) =>
+      fetchAgentifyMarkdown(
+        { url, seller: opts.seller },
+        {
+          apiKey: agentifyKey,
+          ...(apiBaseUrl ? { apiBaseUrl } : {}),
+          signal: opts.signal,
+        }
+      ),
+  };
+}
+
+/**
+ * Mounts ZeroClick's official `withAgentify` middleware from `@zeroclickai/sellers`
+ * in front of HTML marketing pages (e.g. `GET /`).
+ *
+ * - AI agents (Accept preferring text/markdown or AI User-Agent like GPTBot/Claude)
+ *   receive agent-ready markdown with https://pay.agents.aiscale.pro inlined.
+ * - Normal browsers pass straight through to the HTML page unchanged.
+ * - Non-page machine/API endpoints (/api/*, /llms.txt, /.well-known/*, /mcp, etc.)
+ *   are never intercepted.
+ * - Strictly fails open: missing key, network errors, timeouts, or non-200
+ *   responses fall through cleanly to the next Express handler.
+ */
+export function createZeroClickAgentifyMiddleware(
+  options?: ZeroClickAgentifyOptions
+): RequestHandler {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (req.method !== 'GET' || isMachineEndpoint(req.path)) {
+      next();
+      return;
+    }
+
+    void (async () => {
+      const client = await resolveAgentifyClient(options);
+      if (!client) {
+        next();
+        return;
+      }
+
+      const { withAgentify } = await loadSellers();
+      const sellerId =
+        options?.sellerId ??
+        process.env.ZEROCLICK_SELLER_ID?.trim() ??
+        ZEROCLICK_DEFAULT_SELLER_ID;
+      const publicUrl = options?.resolveUrl ? options.resolveUrl(req) : resolvePublicPageUrl(req);
+      const webReq = buildWebGetRequest(req, publicUrl);
+
+      const passthrough = () =>
+        new globalThis.Response(null, {
+          status: 204,
+          headers: { [AGENTIFY_PASSTHROUGH_HEADER]: '1' },
+        });
+
+      const wrapped = withAgentify(client, passthrough, {
+        seller: sellerId,
+        resolveUrl: () => publicUrl,
+        onError: (err) => {
+          logger.warn('ZeroClick Agentify failed open — falling through to normal page', {
+            path: req.path,
+            publicUrl,
+            err: err instanceof Error ? err.message : String(err),
+          });
+          options?.onError?.(err, req);
+        },
+      });
+
+      const webRes = await wrapped(webReq);
+      if (webRes.headers.get(AGENTIFY_PASSTHROUGH_HEADER) === '1') {
+        next();
+        return;
+      }
+
+      res.status(webRes.status);
+      webRes.headers.forEach((value, key) => {
+        if (key.toLowerCase() === 'content-length') return;
+        res.setHeader(key, value);
+      });
+      const body = await webRes.text();
+      res.send(body);
+    })().catch((err: unknown) => {
+      logger.warn('ZeroClick Agentify middleware error — failing open', {
+        path: req.path,
+        err: err instanceof Error ? err.message : String(err),
+      });
+      options?.onError?.(err, req);
+      if (!res.headersSent) {
+        next();
+      }
+    });
+  };
+}
+
+export const zeroClickAgentify = createZeroClickAgentifyMiddleware();
 
 /**
  * Exact ZeroClick head tags snippet (Required).

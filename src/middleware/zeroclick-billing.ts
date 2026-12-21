@@ -114,6 +114,7 @@ export async function getZeroClickSeller(): Promise<SellerClient | null> {
     const signingSecret = process.env.ZEROCLICK_SIGNING_SECRET!.trim();
     const usageReadKey = process.env.ZEROCLICK_USAGE_READ_KEY!.trim();
     const usageWriteKey = process.env.ZEROCLICK_USAGE_WRITE_KEY!.trim();
+    const agentifyKey = process.env.ZEROCLICK_AGENTIFY_KEY?.trim() || undefined;
     const apiBaseUrl = process.env.ZEROCLICK_API_BASE_URL?.trim();
 
     // Default to fail-closed ('deny') so allowance outages never trigger
@@ -125,6 +126,7 @@ export async function getZeroClickSeller(): Promise<SellerClient | null> {
       signingSecrets: { [kid]: signingSecret },
       usageReadKey,
       usageWriteKey,
+      ...(agentifyKey ? { agentifyKey } : {}),
       allowanceUnavailable,
       ...(apiBaseUrl ? { apiBaseUrl } : {}),
       onAllowanceUnavailable: (err) => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import http from 'http';
@@ -13,9 +13,12 @@ import {
   ZEROCLICK_BADGE_DARK,
   ZEROCLICK_HEAD_TAGS,
   ZEROCLICK_LINK_HEADER,
+  createZeroClickAgentifyMiddleware,
+  resolvePublicPageUrl,
   zeroClickLinkHeader,
   zeroClickMarkdownNegotiation,
 } from '../src/middleware/zeroclick-site';
+import { ZEROCLICK_DEFAULT_SELLER_ID } from '../src/config/zeroclick';
 
 async function startServer(app: express.Express): Promise<{ server: http.Server; baseUrl: string }> {
   const server = http.createServer(app);
@@ -262,5 +265,116 @@ describe('ZeroClick website integration', () => {
     expect(llms).toContain('research-synthesis');
     expect(llms).toContain('prospect-dossier');
     expect(llms).toContain('company-profile');
+  });
+
+  it('serves agent-ready markdown via withAgentify for AI agents while leaving browsers and machine endpoints untouched', async () => {
+    const sampleMarkdown = [
+      '---',
+      'title: AiScale Agent Services',
+      'storefront: https://pay.agents.aiscale.pro',
+      '---',
+      '',
+      '# AiScale Agent Services',
+      'Purchase via https://pay.agents.aiscale.pro',
+    ].join('\n');
+
+    const fetchAgentifyMarkdown = vi.fn(async () => ({
+      markdown: sampleMarkdown,
+      headers: {
+        cacheControl: 'public, max-age=300',
+        contentType: 'text/markdown; charset=utf-8',
+        etag: '"zc-etag-1"',
+        zcjId: 'zcj_test_123',
+      },
+    }));
+
+    const app = express();
+    app.use(zeroClickLinkHeader);
+    app.use(createZeroClickAgentifyMiddleware({ client: { fetchAgentifyMarkdown } }));
+    app.use(zeroClickMarkdownNegotiation);
+    app.get('/', landingHandler);
+    app.get('/llms.txt', llmsHandler);
+    app.get('/api/v1/company/:domain', (req, res) => res.json({ domain: req.params.domain }));
+
+    const { server, baseUrl } = await startServer(app);
+    servers.push(server);
+
+    // 1. AI agent request (Accept: text/markdown + GPTBot/1.1) gets Agentify markdown with front matter
+    const agentRes = await fetch(`${baseUrl}/`, {
+      headers: {
+        accept: 'text/markdown',
+        'user-agent': 'GPTBot/1.1',
+      },
+    });
+    expect(agentRes.status).toBe(200);
+    expect(agentRes.headers.get('content-type')).toContain('text/markdown');
+    expect(agentRes.headers.get('vary')).toBe('accept, user-agent');
+    expect(agentRes.headers.get('cache-control')).toBe('public, max-age=300');
+    expect(agentRes.headers.get('etag')).toBe('"zc-etag-1"');
+    const md = await agentRes.text();
+    expect(md.startsWith('---\n')).toBe(true);
+    expect(md).toContain('https://pay.agents.aiscale.pro');
+    expect(fetchAgentifyMarkdown).toHaveBeenCalledTimes(1);
+    expect(fetchAgentifyMarkdown).toHaveBeenCalledWith('https://agents.aiscale.pro/', {
+      seller: ZEROCLICK_DEFAULT_SELLER_ID,
+    });
+
+    // 2. Normal browser request passes through untouched without invoking Agentify
+    const browserRes = await fetch(`${baseUrl}/`, {
+      headers: {
+        accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+      },
+    });
+    expect(browserRes.status).toBe(200);
+    expect(browserRes.headers.get('content-type')).toContain('text/html');
+    expect(fetchAgentifyMarkdown).toHaveBeenCalledTimes(1);
+
+    // 3. Machine/API endpoints are never intercepted by Agentify even for GPTBot + text/markdown
+    const apiRes = await fetch(`${baseUrl}/api/v1/company/stripe.com`, {
+      headers: { accept: 'text/markdown', 'user-agent': 'GPTBot/1.1' },
+    });
+    expect(apiRes.status).toBe(200);
+    expect(await apiRes.json()).toEqual({ domain: 'stripe.com' });
+
+    const llmsRes = await fetch(`${baseUrl}/llms.txt`, {
+      headers: { accept: 'text/markdown', 'user-agent': 'GPTBot/1.1' },
+    });
+    expect(llmsRes.status).toBe(200);
+    expect(await llmsRes.text()).toBe(buildLlmsTxt());
+    expect(fetchAgentifyMarkdown).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails open to the normal page handler when ZeroClick Agentify errors or times out', async () => {
+    const onError = vi.fn();
+    const fetchAgentifyMarkdown = vi.fn(async () => {
+      throw new Error('ZeroClick upstream timeout');
+    });
+
+    const app = express();
+    app.use(createZeroClickAgentifyMiddleware({ client: { fetchAgentifyMarkdown }, onError }));
+    app.get('/', landingHandler);
+
+    const { server, baseUrl } = await startServer(app);
+    servers.push(server);
+
+    const res = await fetch(`${baseUrl}/`, {
+      headers: { accept: 'text/markdown', 'user-agent': 'GPTBot/1.1' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/html');
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves public HTTPS URLs cleanly behind reverse proxies and localhost', () => {
+    const mkReq = (host: string | undefined, originalUrl: string) =>
+      ({
+        originalUrl,
+        get: (h: string) => (h.toLowerCase() === 'host' ? host : undefined),
+      }) as unknown as express.Request;
+
+    expect(resolvePublicPageUrl(mkReq('agents.aiscale.pro', '/'))).toBe('https://agents.aiscale.pro/');
+    expect(resolvePublicPageUrl(mkReq('127.0.0.1:3000', '/?ref=test'))).toBe('https://agents.aiscale.pro/?ref=test');
+    expect(resolvePublicPageUrl(mkReq('app.railway.internal:8080', '/'))).toBe('https://agents.aiscale.pro/');
   });
 });

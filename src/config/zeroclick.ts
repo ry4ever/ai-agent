@@ -9,6 +9,7 @@ import { PRICING, type PricingKey } from './pricing';
  */
 
 export const ZEROCLICK_DEFAULT_SIGNING_SECRET_KID = 'hsec_FBxlXXAd4Vp3X1-3mLEKi';
+export const ZEROCLICK_DEFAULT_SELLER_ID = 'sel_d8v4aIt8I03GnNoEiheTj';
 export const ZEROCLICK_DEFAULT_METER_SLUG = 'requests';
 export const ZEROCLICK_STOREFRONT_URL = 'https://pay.agents.aiscale.pro';
 
