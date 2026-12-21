@@ -83,12 +83,15 @@ async function resolveAgentifyClient(
   // Standalone fallback when ZEROCLICK_AGENTIFY_KEY is set without full billing keys
   const { fetchAgentifyMarkdown } = await loadSellers();
   const apiBaseUrl = process.env.ZEROCLICK_API_BASE_URL?.trim();
+  const rawTimeout = Number.parseInt(process.env.ZEROCLICK_AGENTIFY_TIMEOUT_MS ?? '', 10);
+  const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 25_000;
   return {
     fetchAgentifyMarkdown: (url, opts = {}) =>
       fetchAgentifyMarkdown(
         { url, seller: opts.seller },
         {
           apiKey: agentifyKey,
+          timeoutMs,
           ...(apiBaseUrl ? { apiBaseUrl } : {}),
           signal: opts.signal,
         }
