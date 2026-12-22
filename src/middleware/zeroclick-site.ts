@@ -48,6 +48,16 @@ function buildWebGetRequest(req: Request, publicUrl: string): globalThis.Request
       }
     }
   }
+  // If Express resolved a client IP and no connecting-IP header was forwarded,
+  // pass it via x-real-ip so ZeroClick Page Views can derive an anonymized viewer id.
+  if (
+    req.ip &&
+    !headers.has('cf-connecting-ip') &&
+    !headers.has('x-real-ip') &&
+    !headers.has('x-forwarded-for')
+  ) {
+    headers.set('x-real-ip', req.ip);
+  }
   return new globalThis.Request(publicUrl, { method: 'GET', headers });
 }
 
@@ -181,6 +191,122 @@ export function createZeroClickAgentifyMiddleware(
 }
 
 export const zeroClickAgentify = createZeroClickAgentifyMiddleware();
+
+export interface ZeroClickPageViewsOptions {
+  /** Override ZeroClick seller ID (defaults to ZEROCLICK_SELLER_ID env or sel_d8v4aIt8I03GnNoEiheTj). */
+  sellerId?: string;
+  /** Override Page Views API key (defaults to ZEROCLICK_PAGE_VIEWS_KEY env). */
+  apiKey?: string | null;
+  /** Optional custom ZeroClick API base URL (defaults to ZEROCLICK_API_BASE_URL or SDK default). */
+  apiBaseUrl?: string;
+  /** Optional injected fetch implementation (for unit tests). */
+  fetch?: typeof globalThis.fetch;
+  /** Optional beacon timeout in ms. */
+  timeoutMs?: number;
+  /** Optional wall-clock override (for unit tests). */
+  clock?: () => number;
+  /** Optional custom public URL resolver. */
+  resolveUrl?: (req: Request) => string;
+  /** Optional error observer for the fire-and-forget beacon. */
+  onError?: (error: unknown, req: Request) => void;
+}
+
+/**
+ * Mounts ZeroClick's official `withPageViews` middleware from `@zeroclickai/sellers`
+ * around marketing page handlers (OUTSIDE `zeroClickAgentify` so both browser HTML
+ * views and Agentify markdown views—including their `x-zcj-id` journey header—are
+ * reported to ZeroClick).
+ *
+ * - Only GET requests for page content are reported (machine/API endpoints and
+ *   static asset extensions are skipped).
+ * - Fire-and-forget after response flush: a beacon failure never delays or breaks
+ *   the page.
+ */
+export function createZeroClickPageViewsMiddleware(
+  options?: ZeroClickPageViewsOptions
+): RequestHandler {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (req.method !== 'GET' || isMachineEndpoint(req.path)) {
+      next();
+      return;
+    }
+
+    const apiKey =
+      options && 'apiKey' in options
+        ? options.apiKey?.trim() || null
+        : process.env.ZEROCLICK_PAGE_VIEWS_KEY?.trim() || null;
+
+    if (!apiKey) {
+      next();
+      return;
+    }
+
+    const clock = options?.clock ?? (() => Date.now());
+    const startedAt = clock();
+    const sellerId =
+      options?.sellerId ??
+      process.env.ZEROCLICK_SELLER_ID?.trim() ??
+      ZEROCLICK_DEFAULT_SELLER_ID;
+    const apiBaseUrl = options?.apiBaseUrl ?? process.env.ZEROCLICK_API_BASE_URL?.trim();
+    const publicUrl = options?.resolveUrl ? options.resolveUrl(req) : resolvePublicPageUrl(req);
+
+    res.once('finish', () => {
+      const finishedAt = clock();
+      const status = res.statusCode >= 200 && res.statusCode <= 599 ? res.statusCode : 200;
+      const responseHeaders = new Headers();
+      const contentType = res.getHeader('content-type');
+      if (typeof contentType === 'string') {
+        responseHeaders.set('content-type', contentType);
+      } else if (Array.isArray(contentType) && contentType[0]) {
+        responseHeaders.set('content-type', String(contentType[0]));
+      }
+      const zcjId = res.getHeader('x-zcj-id');
+      if (typeof zcjId === 'string') {
+        responseHeaders.set('x-zcj-id', zcjId);
+      }
+
+      void (async () => {
+        const { withPageViews } = await loadSellers();
+        const webReq = buildWebGetRequest(req, publicUrl);
+        let tick = 0;
+        const stepClock = () => (tick++ === 0 ? startedAt : finishedAt);
+
+        const wrapped = withPageViews(
+          () => new globalThis.Response(null, { status, headers: responseHeaders }),
+          {
+            seller: sellerId,
+            apiKey,
+            ...(apiBaseUrl ? { apiBaseUrl } : {}),
+            ...(options?.fetch ? { fetch: options.fetch } : {}),
+            ...(options?.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+            clock: stepClock,
+            resolveUrl: () => publicUrl,
+            onError: (err) => {
+              logger.warn('ZeroClick Page Views beacon failed (non-fatal)', {
+                path: req.path,
+                publicUrl,
+                err: err instanceof Error ? err.message : String(err),
+              });
+              options?.onError?.(err, req);
+            },
+          }
+        );
+
+        await wrapped(webReq);
+      })().catch((err: unknown) => {
+        logger.warn('ZeroClick Page Views middleware error (non-fatal)', {
+          path: req.path,
+          err: err instanceof Error ? err.message : String(err),
+        });
+        options?.onError?.(err, req);
+      });
+    });
+
+    next();
+  };
+}
+
+export const zeroClickPageViews = createZeroClickPageViewsMiddleware();
 
 /**
  * Exact ZeroClick head tags snippet (Required).

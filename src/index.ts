@@ -31,6 +31,7 @@ import {
   zeroClickAgentify,
   zeroClickLinkHeader,
   zeroClickMarkdownNegotiation,
+  zeroClickPageViews,
 } from './middleware/zeroclick-site';
 import { initWallet } from './payments/wallet';
 import { runMigrations, closePool } from './db/queries';
@@ -143,6 +144,9 @@ app.use(nextRecommendedToolsHeader);
 app.use(retentionTriggersHeader);
 app.use(rateLimitByAgent);
 app.use(zeroClickLinkHeader);
+// ZeroClick Page Views wraps Agentify on the outside so both browser HTML views
+// and Agentify markdown views (with x-zcj-id journey stitching) are reported.
+app.use(zeroClickPageViews);
 app.use(zeroClickAgentify);
 app.use(zeroClickMarkdownNegotiation);
 

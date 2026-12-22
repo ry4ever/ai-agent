@@ -14,6 +14,7 @@ import {
   ZEROCLICK_HEAD_TAGS,
   ZEROCLICK_LINK_HEADER,
   createZeroClickAgentifyMiddleware,
+  createZeroClickPageViewsMiddleware,
   resolvePublicPageUrl,
   zeroClickLinkHeader,
   zeroClickMarkdownNegotiation,
@@ -376,5 +377,130 @@ describe('ZeroClick website integration', () => {
     expect(resolvePublicPageUrl(mkReq('agents.aiscale.pro', '/'))).toBe('https://agents.aiscale.pro/');
     expect(resolvePublicPageUrl(mkReq('127.0.0.1:3000', '/?ref=test'))).toBe('https://agents.aiscale.pro/?ref=test');
     expect(resolvePublicPageUrl(mkReq('app.railway.internal:8080', '/'))).toBe('https://agents.aiscale.pro/');
+  });
+
+  it('reports both browser HTML views and Agentify markdown views (with x-zcj-id journey stitching) while skipping assets and API routes', async () => {
+    const beacons: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const mockFetch: typeof globalThis.fetch = vi.fn(async (input, init) => {
+      const hdrs = new Headers(init?.headers);
+      beacons.push({
+        url: String(input),
+        headers: Object.fromEntries(hdrs.entries()),
+        body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+      });
+      return new globalThis.Response(null, { status: 204 });
+    });
+
+    const fetchAgentifyMarkdown = vi.fn(async () => ({
+      markdown: '---\ntitle: AiScale\n---\n# AiScale\nhttps://pay.agents.aiscale.pro',
+      headers: {
+        cacheControl: 'no-store',
+        contentType: 'text/markdown; charset=utf-8',
+        etag: null,
+        zcjId: 'na74o4rakx0c',
+      },
+    }));
+
+    const app = express();
+    app.use(zeroClickLinkHeader);
+    // Page Views mounted OUTSIDE Agentify
+    app.use(
+      createZeroClickPageViewsMiddleware({
+        apiKey: 'zc_test_page_views_key',
+        fetch: mockFetch,
+      })
+    );
+    app.use(createZeroClickAgentifyMiddleware({ client: { fetchAgentifyMarkdown } }));
+    app.use(zeroClickMarkdownNegotiation);
+    app.get('/', landingHandler);
+    app.get('/favicon.ico', (_req, res) => res.status(200).type('image/x-icon').send(''));
+    app.post('/', (_req, res) => res.status(200).json({ ok: true }));
+    app.get('/api/v1/company/:domain', (req, res) => res.json({ domain: req.params.domain }));
+    app.get('/llms.txt', llmsHandler);
+
+    const { server, baseUrl } = await startServer(app);
+    servers.push(server);
+
+    // 1. Browser HTML page view -> reported with representation: 'html'
+    const browserRes = await fetch(`${baseUrl}/`, {
+      headers: {
+        accept: 'text/html,application/xhtml+xml',
+        'user-agent': 'Mozilla/5.0 Chrome/130.0',
+        referer: 'https://news.ycombinator.com/item?id=123',
+      },
+    });
+    expect(browserRes.status).toBe(200);
+    expect(browserRes.headers.get('content-type')).toContain('text/html');
+
+    // 2. AI agent Agentify markdown view -> reported with representation: 'markdown' + journeyId
+    const agentRes = await fetch(`${baseUrl}/`, {
+      headers: {
+        accept: 'text/markdown',
+        'user-agent': 'GPTBot/1.1',
+      },
+    });
+    expect(agentRes.status).toBe(200);
+    expect(agentRes.headers.get('content-type')).toContain('text/markdown');
+    expect(agentRes.headers.get('x-zcj-id')).toBe('na74o4rakx0c');
+
+    // 3. Asset, POST, API, and /llms.txt -> must NOT emit page-view beacons
+    await fetch(`${baseUrl}/favicon.ico`);
+    await fetch(`${baseUrl}/`, { method: 'POST' });
+    await fetch(`${baseUrl}/api/v1/company/stripe.com`);
+    await fetch(`${baseUrl}/llms.txt`);
+
+    // Allow fire-and-forget promises after 'finish' to settle
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(beacons).toHaveLength(2);
+    expect(beacons[0].url).toBe('https://api.zeroclick.io/v1/page-views');
+    expect(beacons[0].headers.authorization).toBe('Bearer zc_test_page_views_key');
+    expect(beacons[0].body).toMatchObject({
+      seller: ZEROCLICK_DEFAULT_SELLER_ID,
+      path: '/',
+      status: 200,
+      representation: 'html',
+      referrerHost: 'news.ycombinator.com',
+    });
+    expect(beacons[0].body.journeyId).toBeUndefined();
+
+    expect(beacons[1].url).toBe('https://api.zeroclick.io/v1/page-views');
+    expect(beacons[1].body).toMatchObject({
+      seller: ZEROCLICK_DEFAULT_SELLER_ID,
+      path: '/',
+      status: 200,
+      representation: 'markdown',
+      userAgent: 'GPTBot/1.1',
+      journeyId: 'na74o4rakx0c',
+    });
+  });
+
+  it('swallows Page Views beacon failures without affecting the page response', async () => {
+    const onError = vi.fn();
+    const failingFetch: typeof globalThis.fetch = vi.fn(async () => {
+      throw new Error('ZeroClick beacon network error');
+    });
+
+    const app = express();
+    app.use(
+      createZeroClickPageViewsMiddleware({
+        apiKey: 'zc_test_page_views_key',
+        fetch: failingFetch,
+        onError,
+      })
+    );
+    app.get('/', landingHandler);
+
+    const { server, baseUrl } = await startServer(app);
+    servers.push(server);
+
+    const res = await fetch(`${baseUrl}/`, {
+      headers: { accept: 'text/html' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/html');
+
+    await new Promise((r) => setTimeout(r, 40));
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 });
