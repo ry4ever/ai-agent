@@ -16,9 +16,12 @@ Disallow: /stats
 
 # x402 payment-required API server. Resource discovery:
 #   ${AGENT_BASE}/.well-known/x402
+#   ${AGENT_BASE}/.well-known/x402.json
+#   ${AGENT_BASE}/.well-known/mcp.json
 #   ${AGENT_BASE}/.well-known/agent.json
 #   ${AGENT_BASE}/openapi.json
 #   ${AGENT_BASE}/llms.txt
+#   ${AGENT_BASE}/llms-full.txt
 Sitemap: ${AGENT_BASE}/.well-known/x402
 `,
   );

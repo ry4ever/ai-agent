@@ -6,6 +6,7 @@ import { getCacheStats } from '../utils/cache';
 import { getProviderTelemetrySummary } from '../utils/provider-telemetry';
 import { getRetentionTelemetry } from '../middleware/retention-triggers';
 import { getSentimentProviderStatus } from '../services/data-api/sentiment';
+import { isPaywallInitialized } from '../middleware/x402-paywall';
 import { logger } from '../middleware/logger';
 import { getNetworkLabel } from '../config/network';
 
@@ -86,6 +87,11 @@ export async function runHealthChecks(): Promise<Record<string, HealthCheck>> {
   // Wallet configured
   results.wallet = {
     status: process.env.WALLET_ADDRESS ? 'ok' : 'unconfigured',
+  };
+
+  // x402 facilitator sync readiness (non-blocking: 'connecting' while lazy init finishes)
+  results.x402Facilitator = {
+    status: isPaywallInitialized() ? 'ok' : 'connecting',
   };
 
   return results;

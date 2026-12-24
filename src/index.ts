@@ -21,7 +21,8 @@ import {
   BUNDLE_DISCOUNT_STATUS_HEADER,
 } from './middleware/retention-triggers';
 import { initRateLimiter, rateLimitByAgent } from './middleware/rate-limiter';
-import { getPaywall } from './middleware/x402-paywall';
+import { enforceHttps } from './middleware/https-redirect';
+import { getPaywall, warmPaywall } from './middleware/x402-paywall';
 import {
   createBillingMiddleware,
   initZeroClickBilling,
@@ -62,8 +63,9 @@ import { statsHandler } from './discovery/stats';
 import { transactionsHandler } from './discovery/transactions';
 import { landingHandler } from './discovery/landing';
 import { robotsHandler } from './discovery/robots';
-import { llmsHandler } from './discovery/llms';
+import { llmsHandler, llmsFullHandler } from './discovery/llms';
 import { openapiHandler } from './discovery/openapi';
+import { mcpCardHandler } from './discovery/mcp-card';
 import { requireAdmin } from './middleware/admin-auth';
 import { createAdminRouter } from './admin/routes';
 import { methodNotAllowedHandler } from './middleware/method-not-allowed';
@@ -76,8 +78,11 @@ import { ResearchRequestSchema } from './services/sub-agents/research-synth';
 const app = express();
 const PORT = parseInt(process.env.PORT ?? '3000', 10);
 
-// Trust proxy so req.ip reflects the real client IP behind Railway / load balancers
+// Trust proxy so req.ip and req.protocol reflect the real client behind Railway / load balancers
 app.set('trust proxy', 1);
+
+// Enforce HTTPS in production (301 for GET/HEAD, 308 for POST/etc.; skips /health and localhost)
+app.use(enforceHttps);
 
 // --- Core middleware ---
 // Helmet with CSP permitting inline-styled landing + paywall pages and ZeroClick storefront assets
@@ -159,13 +164,19 @@ app.use('/admin', createAdminRouter());
 app.get('/.well-known/agent-services', registryHandler);
 app.get('/.well-known/agent.json', agentCardHandler);
 app.get('/.well-known/agent-card.json', agentCardHandler);
-// x402 standard discovery URL (observed crawlers probe this exact path).
+// x402 standard discovery URLs (crawlers probe both /.well-known/x402 and /.well-known/x402.json).
 // Same payload as /.well-known/agent-services — one source of truth.
 app.get('/.well-known/x402', registryHandler);
-// Compliant-crawler discovery (OpenAPI, llms.txt, robots.txt).
+app.get('/.well-known/x402.json', registryHandler);
+// MCP discovery card (Streamable HTTP + stdio manifest for directories & agent frameworks).
+app.get('/.well-known/mcp.json', mcpCardHandler);
+app.get('/.well-known/mcp/server-card.json', mcpCardHandler);
+// Compliant-crawler discovery (OpenAPI, llms.txt, llms-full.txt, robots.txt, /docs).
 app.get('/openapi.json', openapiHandler);
 app.get('/llms.txt', llmsHandler);
+app.get('/llms-full.txt', llmsFullHandler);
 app.get('/robots.txt', robotsHandler);
+app.get('/docs', (_req, res) => res.redirect(302, '/llms-full.txt'));
 
 // --- MCP Streamable HTTP endpoint ---
 // Smithery and remote MCP clients connect here. Tool calls route to the
@@ -307,6 +318,10 @@ async function start(): Promise<void> {
 
     // Mount all billable routes (ZeroClick + x402)
     mountPaywalledRoutes();
+
+    // Eagerly sync x402 resource server with CDP facilitator before listening so
+    // cold-start unpaid probes reliably return HTTP 402 instead of transient 502s.
+    await warmPaywall();
 
     // 405 for wrong-method requests on known paid routes (so an indexer
     // probing `POST /api/v1/news/summary` on our GET-only endpoint gets

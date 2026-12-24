@@ -357,6 +357,8 @@ const NON_PAGE_PATH_PREFIXES = [
   '/openapi.json',
   '/robots.txt',
   '/llms.txt',
+  '/llms-full.txt',
+  '/docs',
 ];
 
 function isMachineEndpoint(path: string): boolean {

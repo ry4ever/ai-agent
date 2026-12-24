@@ -1,0 +1,78 @@
+name: x402 Bazaar Keep-Alive
+
+on:
+  schedule:
+    # Twice a month (1st and 16th at 06:00 UTC) — well within CDP Bazaar's ~30-day rolling window
+    - cron: '0 6 1,16 * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Which routes to settle'
+        type: choice
+        required: false
+        default: 'all'
+        options:
+          - all
+          - cheap
+          - dry-run
+      only:
+        description: 'Optional comma-separated target IDs (overrides mode), e.g. sentiment,news,company'
+        required: false
+        default: ''
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - name: Check SEED_PRIVATE_KEY availability
+        id: check_key
+        env:
+          HAS_KEY: ${{ secrets.SEED_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ] && [ "${{ inputs.mode }}" != "dry-run" ]; then
+            echo "::warning::SEED_PRIVATE_KEY secret is not configured — skipping mainnet keep-alive settlement. Add a funded low-balance Base wallet key in repo Secrets to activate automated keep-alive."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Execute x402 Mainnet Micro-Settlement Keep-Alive
+        if: steps.check_key.outputs.ready == 'true'
+        env:
+          SEED_PRIVATE_KEY: ${{ secrets.SEED_PRIVATE_KEY }}
+          PLATFORM_URL: https://agents.aiscale.pro
+        run: |
+          if [ -n "${{ inputs.only }}" ]; then
+            npm run seed:mainnet -- --only "${{ inputs.only }}"
+          elif [ "${{ inputs.mode }}" = "dry-run" ]; then
+            npm run seed:mainnet -- --all --dry-run
+          elif [ "${{ inputs.mode }}" = "cheap" ]; then
+            npm run seed:mainnet -- --only sentiment,news,extract,company,enrich
+          else
+            npm run seed:mainnet -- --all
+          fi
+
+      - name: Verify Bazaar Listing Freshness
+        if: steps.check_key.outputs.ready == 'true' && inputs.mode != 'dry-run'
+        run: |
+          sleep 45
+          npm run is-listed -- --url https://agents.aiscale.pro
+
+      - name: Send Failure Alert Webhook (optional)
+        if: failure() && secrets.ALERT_WEBHOOK_URL != ''
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          curl -sS -X POST "$ALERT_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -d "{\"text\":\"🚨 x402 Bazaar keep-alive workflow FAILED. Check Base wallet USDC balance or logs: ${RUN_URL}\"}"

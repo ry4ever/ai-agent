@@ -46,6 +46,7 @@
     "seed": "ts-node src/scripts/seed-transactions.ts",
     "seed:mainnet": "ts-node src/scripts/seed-mainnet.ts",
     "is-listed": "ts-node src/scripts/is-listed.ts",
+    "validate:x402": "ts-node src/scripts/validate-x402.ts",
     "benchmark:providers": "ts-node src/scripts/benchmark-providers.ts",
     "mcp": "ts-node src/mcp/server.ts",
     "prepublishOnly": "npm run build"

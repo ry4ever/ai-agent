@@ -34,14 +34,44 @@ interface DiscoveryRouteConfig {
   };
 }
 
+export interface RouteDiscoveryMetadata {
+  pricingKey: keyof typeof PRICING;
+  amountAtomic: string;
+  priceUSD: string;
+  method: string;
+  resource: string;
+  params?: Record<string, string>;
+  inputExample?: Record<string, unknown>;
+  inputSchema?: Record<string, unknown>;
+  outputExample: Record<string, unknown>;
+}
+
+export const ROUTE_DISCOVERY_METADATA: Record<string, RouteDiscoveryMetadata> = {};
+
 function buildRouteConfig(config: DiscoveryRouteConfig): RouteConfig {
   const isBody = !!config.input.body;
+  const routeKey = `${config.input.method.toUpperCase()} ${config.input.resource}`;
+  const amountAtomic = PRICING[config.pricingKey];
+  const priceUSD = microToUSD(amountAtomic);
+
+  ROUTE_DISCOVERY_METADATA[routeKey] = {
+    pricingKey: config.pricingKey,
+    amountAtomic,
+    priceUSD,
+    method: config.input.method.toUpperCase(),
+    resource: config.input.resource,
+    ...(config.input.params ? { params: config.input.params } : {}),
+    ...(config.input.body ? { inputExample: config.input.body } : {}),
+    ...(config.input.schema ? { inputSchema: config.input.schema } : {}),
+    outputExample: config.output.example,
+  };
+
   return {
     accepts: [
       {
         scheme: 'exact',
         // Price derived from pricing.ts — single source of truth
-        price: `$${microToUSD(PRICING[config.pricingKey])}`,
+        price: `$${priceUSD}`,
         network: getChainId(),
         payTo: getPayTo,
       },

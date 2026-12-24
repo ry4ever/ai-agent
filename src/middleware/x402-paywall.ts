@@ -1,4 +1,4 @@
-import { paymentMiddleware } from '@x402/express';
+import { paymentMiddlewareFromHTTPServer, x402HTTPResourceServer } from '@x402/express';
 import { x402ResourceServer, HTTPFacilitatorClient } from '@x402/core/server';
 import type { PaywallProvider, PaywallConfig } from '@x402/core/server';
 import { createFacilitatorConfig } from '@coinbase/x402';
@@ -146,15 +146,68 @@ export function withFacilitatorUrl(configs: Record<string, RouteConfig>): Record
 
 // --- Single paywall middleware covering all routes (from x402-bazaar-config.ts) ---
 
+let _httpServer: x402HTTPResourceServer | null = null;
 let _paywall: RequestHandler | null = null;
+let _paywallInitialized = false;
+
+export function getHttpResourceServer(): x402HTTPResourceServer {
+  if (_httpServer) return _httpServer;
+  _httpServer = new x402HTTPResourceServer(
+    getResourceServer(),
+    withFacilitatorUrl(routeConfigs),
+  );
+  return _httpServer;
+}
+
+export function isPaywallInitialized(): boolean {
+  return _paywallInitialized;
+}
+
+/**
+ * Eagerly initializes the x402 HTTP resource server against the CDP facilitator
+ * (fetching `/supported` kinds and validating Bazaar route extensions) with
+ * bounded exponential backoff before accepting traffic.
+ *
+ * Prevents cold-start unpaid probes from hitting transient 502s when CDP's
+ * `/supported` endpoint blips right after a deploy. Non-fatal if all attempts
+ * fail — `@x402/express` will continue retrying on demand.
+ */
+export async function warmPaywall(maxAttempts = 3, baseDelayMs = 500): Promise<boolean> {
+  if (_paywallInitialized) return true;
+  const httpServer = getHttpResourceServer();
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await httpServer.initialize();
+      _paywallInitialized = true;
+      logger.info('x402 paywall facilitator sync complete', { attempt });
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn('x402 paywall facilitator sync attempt failed', {
+        attempt,
+        maxAttempts,
+        error: msg,
+      });
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
+      }
+    }
+  }
+
+  logger.error(
+    'x402 paywall facilitator sync failed after startup retries — will retry lazily on requests'
+  );
+  return false;
+}
 
 export function getPaywall(): RequestHandler {
   if (_paywall) return _paywall;
-  _paywall = paymentMiddleware(
-    withFacilitatorUrl(routeConfigs),
-    getResourceServer(),
+  _paywall = paymentMiddlewareFromHTTPServer(
+    getHttpResourceServer(),
     { appName: 'AiScale Agent Services', testnet: process.env.NETWORK !== 'base-mainnet' },
     aiscalePaywallProvider,
+    true,
   ) as RequestHandler;
   return _paywall;
 }

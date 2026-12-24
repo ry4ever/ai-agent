@@ -1,0 +1,59 @@
+name: x402 Preflight Validation
+
+on:
+  schedule:
+    # Every 12 hours at 00:15 and 12:15 UTC
+    - cron: '15 */12 * * *'
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Base URL to validate'
+        required: false
+        default: 'https://agents.aiscale.pro'
+      strict_cdp:
+        description: 'Fail if Coinbase CDP /validate returns an auth or non-200 error'
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - name: Validate HTTPS, Discovery, 402 Challenges & CDP Bazaar Metadata
+        id: preflight
+        env:
+          TARGET_URL: ${{ inputs.url || 'https://agents.aiscale.pro' }}
+          STRICT_CDP: ${{ inputs.strict_cdp || false }}
+        run: |
+          args=(--url "$TARGET_URL")
+          if [ "$STRICT_CDP" = "true" ]; then
+            args+=(--strict-cdp)
+          fi
+          npm run validate:x402 -- "${args[@]}"
+
+      - name: Check x402 Bazaar Listing Status
+        if: always()
+        env:
+          TARGET_URL: ${{ inputs.url || 'https://agents.aiscale.pro' }}
+        run: npm run is-listed -- --url "$TARGET_URL"
+
+      - name: Send Failure Alert Webhook (optional)
+        if: failure() && secrets.ALERT_WEBHOOK_URL != ''
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          TARGET_URL: ${{ inputs.url || 'https://agents.aiscale.pro' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          curl -sS -X POST "$ALERT_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -d "{\"text\":\"🚨 x402 preflight validation FAILED for ${TARGET_URL}. Inspect logs: ${RUN_URL}\"}"

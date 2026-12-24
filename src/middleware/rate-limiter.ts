@@ -58,6 +58,10 @@ export function rateLimitByAgent(req: Request, res: Response, next: NextFunction
     req.path === '/admin' ||
     req.path.startsWith('/admin/') ||
     req.path.startsWith('/.well-known/') ||
+    req.path === '/openapi.json' ||
+    req.path === '/llms.txt' ||
+    req.path === '/llms-full.txt' ||
+    req.path === '/robots.txt' ||
     req.path === '/'
   ) {
     return next();

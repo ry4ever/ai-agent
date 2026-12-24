@@ -1,5 +1,7 @@
 import { Request, Response } from 'express';
 import { SERVICE_DEFINITIONS } from '../config/services';
+import { ROUTE_DISCOVERY_METADATA } from '../config/x402-bazaar-config';
+import { getChainId, getUsdcContract, FACILITATOR_URL } from '../config/network';
 import {
   ZEROCLICK_QUICKSTART_GUIDE,
   getZeroClickSpecForService,
@@ -8,38 +10,86 @@ import {
 const AGENT_BASE = process.env.AGENT_URL ?? 'https://agents.aiscale.pro';
 
 /**
- * OpenAPI 3.1 spec generated from SERVICE_DEFINITIONS (single source of truth).
+ * OpenAPI 3.1 spec generated from SERVICE_DEFINITIONS + ROUTE_DISCOVERY_METADATA
+ * (single source of truth).
  *
- * Standard discovery URL for API-aware crawlers. The crawler at 2026-10-11
- * probed /openapi.json and got 404 — now it gets an OpenAPI document that
- * declares every paid endpoint, including the x402 payment response.
+ * Includes accurate path vs. query parameters, POST JSON requestBody schemas,
+ * structured x-x402 / x-payment pricing extensions, and ZeroClick metering metadata.
  */
 export function openapiHandler(_req: Request, res: Response): void {
+  const chainId = getChainId();
+  const usdcContract = getUsdcContract();
+  const payTo = process.env.WALLET_ADDRESS ?? '';
   const paths: Record<string, unknown> = {};
+
   for (const svc of SERVICE_DEFINITIONS) {
+    const routeKey = `${svc.method} ${svc.endpoint}`;
+    const meta = ROUTE_DISCOVERY_METADATA[routeKey];
     const specPath = svc.endpoint.replace(/:([^/]+)/g, '{$1}');
     const operationId = svc.endpoint
       .replace(/^\/api\/v1\//, '')
       .replace(/\//g, '_')
       .replace(/:/g, '')
       .replace(/_+/g, '_');
-    const parameters = svc.params
-      ? Object.entries(svc.params).map(([name, description]) => ({
-          in: 'path',
-          name,
-          required: true,
-          schema: { type: 'string' },
-          description,
-        }))
-      : [];
 
+    const mergedParams: Record<string, string> = {
+      ...(meta?.params ?? {}),
+      ...(svc.params ?? {}),
+    };
+    const parameters = Object.entries(mergedParams).map(([name, description]) => {
+      const isPathParam = svc.endpoint.includes(`:${name}`);
+      return {
+        in: isPathParam ? 'path' : 'query',
+        name,
+        required: isPathParam || name === 'q',
+        schema: { type: 'string' },
+        description,
+      };
+    });
+
+    const amountAtomic =
+      meta?.amountAtomic ?? String(Math.round(parseFloat(svc.priceUSDC) * 1_000_000));
     const zcSpec = getZeroClickSpecForService(svc.method, svc.endpoint);
+
+    const requestBody =
+      svc.method === 'POST' && meta?.inputSchema
+        ? {
+            required: true,
+            content: {
+              'application/json': {
+                schema: meta.inputSchema,
+                ...(meta.inputExample ? { example: meta.inputExample } : {}),
+              },
+            },
+          }
+        : undefined;
 
     paths[specPath] = {
       [svc.method.toLowerCase()]: {
         operationId,
         summary: svc.description,
         tags: [svc.category],
+        'x-x402': {
+          version: 2,
+          scheme: 'exact',
+          facilitator: 'cdp',
+          facilitatorUrl: FACILITATOR_URL,
+          network: chainId,
+          asset: usdcContract,
+          currency: 'USDC',
+          priceUSD: svc.priceUSDC,
+          priceDisplay: svc.priceDisplay,
+          amountAtomic,
+          payTo,
+        },
+        'x-payment': {
+          protocol: 'x402',
+          price: svc.priceDisplay,
+          currency: 'USDC',
+          network: chainId,
+          asset: usdcContract,
+          amountAtomic,
+        },
         ...(zcSpec
           ? {
               'x-zeroclick-service-slug': zcSpec.serviceSlug,
@@ -47,6 +97,7 @@ export function openapiHandler(_req: Request, res: Response): void {
             }
           : {}),
         parameters,
+        ...(requestBody ? { requestBody } : {}),
         responses: {
           '200': {
             description: `Successful response. Price: ${svc.priceDisplay} USDC settled via x402 on Base or synchronously metered via ZeroClick (zc-usage).`,
@@ -87,7 +138,8 @@ export function openapiHandler(_req: Request, res: Response): void {
                 schema: { type: 'string' },
               },
               'X-Bundle-Discount-Applied': {
-                description: 'Present ("true") when a first-time bundle-shift discount token was redeemed on a 2xx bundle response.',
+                description:
+                  'Present ("true") when a first-time bundle-shift discount token was redeemed on a 2xx bundle response.',
                 schema: { type: 'string' },
               },
               'X-Cache': {
@@ -97,16 +149,25 @@ export function openapiHandler(_req: Request, res: Response): void {
             },
             content: {
               'application/json': {
-                schema: { type: 'object', additionalProperties: true, example: svc.responseSchema },
+                schema: {
+                  type: 'object',
+                  additionalProperties: true,
+                  example: meta?.outputExample ?? svc.responseSchema,
+                },
               },
             },
           },
           '402': {
             description:
-              'Payment Required. The response body is empty; the x402 PaymentRequired payload is base64-encoded in the `payment-required` response header. Clients using @x402/fetch or any x402-aware client will sign and retry automatically.',
+              'Payment Required. The response body is empty; the x402 PaymentRequired payload (including extensions.bazaar discovery metadata) is base64-encoded in the `PAYMENT-REQUIRED` response header. Clients using @x402/fetch or any x402-aware client will sign and retry automatically.',
           },
-          '400': { description: 'Invalid request body (POST endpoints) — rejected before payment settlement.' },
-          '502': { description: 'Upstream failure (Gemini or external data provider). Payment is cancelled, no settlement.' },
+          '400': {
+            description: 'Invalid request body (POST endpoints) — rejected before payment settlement.',
+          },
+          '502': {
+            description:
+              'Upstream failure (Gemini or external data provider). Payment is cancelled, no settlement.',
+          },
         },
       },
     };
@@ -116,13 +177,23 @@ export function openapiHandler(_req: Request, res: Response): void {
     openapi: '3.1.0',
     info: {
       title: 'AiScale Agent Services',
-      version: '1.1.0',
+      version: process.env.npm_package_version ?? '1.1.0',
       description:
         'Pay-per-call AI APIs monetized via dual rails: ZeroClick storefront (https://pay.agents.aiscale.pro) with signed usage metering and x402 micropayments in USDC on Base. See https://agents.aiscale.pro for details.',
       contact: { url: 'https://agents.aiscale.pro' },
       license: { name: 'MIT' },
     },
     servers: [{ url: AGENT_BASE }],
+    'x-x402-discovery': {
+      version: 2,
+      facilitator: 'cdp',
+      facilitatorUrl: FACILITATOR_URL,
+      network: chainId,
+      asset: usdcContract,
+      currency: 'USDC',
+      payTo,
+      manifestUrl: `${AGENT_BASE}/.well-known/x402`,
+    },
     'x-zeroclick-storefront': ZEROCLICK_QUICKSTART_GUIDE,
     paths,
     components: {
@@ -131,7 +202,7 @@ export function openapiHandler(_req: Request, res: Response): void {
           type: 'http',
           scheme: 'x402',
           description:
-            'Pay-per-call x402 micropayments via X-PAYMENT / PAYMENT-SIGNATURE header carrying a signed EIP-3009 USDC authorization on Base. See https://www.x402.org and /.well-known/x402.',
+            'Pay-per-call x402 micropayments via PAYMENT-SIGNATURE (v2) / X-PAYMENT (v1) header carrying a signed EIP-3009 USDC authorization on Base. See https://www.x402.org and /.well-known/x402.',
         },
         zeroclick: {
           type: 'apiKey',
